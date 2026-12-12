@@ -96,6 +96,10 @@
         <DCCReference Include="..\..\Source\Tls\Indy\WebSocket4D.Tls.Indy.RootStore.pas"/>
         <DCCReference Include="..\..\Source\Tls\Indy\WebSocket4D.Tls.Indy.pas"/>
         <DCCReference Include="..\..\Source\Tls\Indy\WebSocket4D.Tls.Indy.Factory.pas"/>
+        <DCCReference Include="..\..\Source\Socket\WebSocket4D.Socket.pas"/>
+        <DCCReference Include="..\..\Source\Socket\WebSocket4D.Socket.Winsock.pas"/>
+        <DCCReference Include="..\..\Source\Socket\WebSocket4D.Socket.Posix.pas"/>
+        <DCCReference Include="..\..\Source\Socket\WebSocket4D.Socket.Platform.pas"/>
         <DCCReference Include="..\..\Source\Client\WebSocket4D.Client.Transport.pas"/>
         <DCCReference Include="..\..\Source\Client\WebSocket4D.Client.pas"/>
         <DCCReference Include="AutobahnClient.Runner.pas"/>

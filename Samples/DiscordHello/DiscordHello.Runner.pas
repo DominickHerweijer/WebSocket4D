@@ -17,7 +17,9 @@ type
     DefaultAcks    = 2;
     PollMs         = 250;
     MaxPrintLength = 300;
+{$IFDEF MSWINDOWS}
     IndySwitch     = 'indy';
+{$ENDIF}
     ZstdSwitch     = 'zstd';
 
   private
@@ -74,16 +76,15 @@ end;
 
 class function TDiscordHelloRunner.CreateClient: TWebSocketClient;
 begin
+{$IFDEF MSWINDOWS}
+  // Indy's TLS backend exists on Windows only.
   const IsIndy = FindCmdLineSwitch(IndySwitch);
   if IsIndy then
-  begin
-    Result := TWebSocketClient.Create;
-  end
-  else
-  begin
-    const TaurusFactory: IWsTlsFactory = TWsTaurusTlsFactory.Create;
-    Result := TWebSocketClient.Create(TaurusFactory);
-  end;
+    Exit(TWebSocketClient.Create);
+{$ENDIF}
+
+  const TaurusFactory: IWsTlsFactory = TWsTaurusTlsFactory.Create;
+  Result := TWebSocketClient.Create(TaurusFactory);
 end;
 
 class function TDiscordHelloRunner.GatewayUrl: string;

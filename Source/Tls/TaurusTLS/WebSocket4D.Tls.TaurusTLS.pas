@@ -11,8 +11,8 @@ uses
 
 type
   /// TLS through TaurusTLS and OpenSSL 3. TaurusTLS loads the OpenSSL library
-  /// process-wide; set GetOpenSSLLoader.OpenSSLPath once at startup if the DLLs
-  /// are not next to the exe.
+  /// process-wide; set GetOpenSSLLoader.OpenSSLPath once at startup if the
+  /// libraries are not next to the exe (Windows) or on the linker path (Linux).
   TWsTaurusTlsSession = class(TInterfacedObject, IWsTlsSession)
   private
     FOptions: TWsTlsOptions;
@@ -34,10 +34,22 @@ type
 implementation
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Winsock2,
+{$ENDIF}
   IdCTypes,
   TaurusTLSHeaders_ssl,
   TaurusTLSHeaders_err;
+
+// The error of the socket call OpenSSL made last on this thread.
+function SocketError: Integer; inline;
+begin
+{$IFDEF MSWINDOWS}
+  Result := WSAGetLastError;
+{$ELSE}
+  Result := GetLastError;
+{$ENDIF}
+end;
 
 { TWsTaurusTlsSession }
 
@@ -112,7 +124,7 @@ begin
   // SSL_ERROR_ZERO_RETURN is a clean close_notify. SSL_ERROR_SYSCALL with no
   // socket error is a TCP FIN without close_notify, which servers commonly send.
   const IsCleanClose = (Result.ErrorCode = SSL_ERROR_ZERO_RETURN);
-  const IsBareFin = ((Result.ErrorCode = SSL_ERROR_SYSCALL) and (WSAGetLastError = 0));
+  const IsBareFin = ((Result.ErrorCode = SSL_ERROR_SYSCALL) and (SocketError = 0));
   case Result.ErrorCode of
     SSL_ERROR_WANT_READ  : Result.Status := TWsTlsStatus.WantRead;
     SSL_ERROR_WANT_WRITE : Result.Status := TWsTlsStatus.WantWrite;

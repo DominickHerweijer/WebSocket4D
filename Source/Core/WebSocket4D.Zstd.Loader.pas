@@ -9,7 +9,7 @@ uses
 
 type
   /// The libzstd gate, the only place that raises EWebSocketCompressionLibraryError. Ensure loads
-  /// libzstd.dll once per process and binds every function the inflater calls, so a missing DLL,
+  /// libzstd (libzstd.dll on Windows, libzstd.so.1 on Linux) once per process and binds every function the inflater calls, so a missing DLL,
   /// a missing export or a too-old version fails Connect before any network I/O. The functions
   /// are read only after Ensure has returned; the lock it takes publishes them to that thread.
   TWsZstdLoader = class
@@ -52,7 +52,8 @@ type
     /// Only while no zstd connection is open: the inflaters call into the module directly.
     class procedure Unload; static;
 
-    /// Folder that holds libzstd.dll; empty uses the normal DLL search order (next to the exe).
+    /// Folder that holds the library; empty uses the system's search order (on Windows the
+    /// folder of the exe first, on Linux the dynamic linker's paths).
     /// Read on the next load only.
     class property LibraryFolder: string read FLibraryFolder write FLibraryFolder;
 
@@ -69,14 +70,24 @@ type
 implementation
 
 uses
+{$IFDEF MSWINDOWS}
   Winapi.Windows,
+{$ELSE}
+  Posix.Dlfcn,
+{$ENDIF}
   System.IOUtils,
   WebSocket4D.Exceptions;
 
 const
+{$IFDEF MSWINDOWS}
   LibraryName            = 'libzstd.dll';
   LibraryDescription     = 'libzstd.dll (zstd 1.4.0 or later)';
   HintFormat             = 'Put the official facebook/zstd libzstd.dll, built for the same bitness as the exe, next to the exe or set its folder with TWsZstdLoader.LibraryFolder (now: %s)';
+{$ELSE}
+  LibraryName            = 'libzstd.so.1';
+  LibraryDescription     = 'libzstd.so.1 (zstd 1.4.0 or later)';
+  HintFormat             = 'Install the zstd library package of your distribution (libzstd1 on Debian and Ubuntu) or set the folder that holds libzstd.so.1 with TWsZstdLoader.LibraryFolder (now: %s)';
+{$ENDIF}
   DefaultFolder          = 'not set';
   NotLoadedFormat        = 'it cannot be loaded from "%s" (%s)';
   MissingExportFormat    = 'it has no %s';
@@ -133,8 +144,13 @@ begin
   const IsLoaded = (FModule <> 0);
   if not IsLoaded then
   begin
+{$IFDEF MSWINDOWS}
     const LastError = GetLastError;
     const ErrorText = SysErrorMessage(LastError);
+{$ELSE}
+    // dlopen does not set errno; dlerror holds the reason.
+    const ErrorText = string(UTF8String(dlerror));
+{$ENDIF}
     const Reason = Format(NotLoadedFormat, [Path, ErrorText]);
     RaiseLibraryError(Reason);
   end;

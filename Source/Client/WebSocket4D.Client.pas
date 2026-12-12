@@ -15,6 +15,7 @@ uses
   WebSocket4D.Deadline,
   WebSocket4D.Watchdog,
   WebSocket4D.Client.Transport,
+  WebSocket4D.Socket,
   WebSocket4D.Tls.Types,
   WebSocket4D.Tls.Factory;
 
@@ -33,9 +34,13 @@ type
   ///   that calls OnMessage. Messages are delivered in arrival order.
   /// - Send* may be called from any thread.
   ///
-  /// TLS: the parameterless constructor uses Indy's bundled OpenSSL handler.
-  /// Pass another IWsTlsFactory (e.g. TWsTaurusTlsFactory) to use a different
-  /// backend; the factory is asked for a fresh session on every Connect.
+  /// TLS: the parameterless constructor uses Indy's bundled OpenSSL handler and
+  /// exists on Windows only. Pass another IWsTlsFactory (e.g. TWsTaurusTlsFactory,
+  /// the only backend on Linux) to use a different backend; the factory is asked
+  /// for a fresh session on every Connect.
+  ///
+  /// Sockets: the client uses TWsPlatformSocket.Factory (Winsock or POSIX) unless
+  /// an IWsSocketFactory is passed; it wraps the handle of every new connection.
   TWebSocketClient = class
   private const
     DefaultQueueCapacity    = 4096;
@@ -55,6 +60,7 @@ type
     FProtocols: string;
     FHeaders: TStringList;
     FTlsFactory: IWsTlsFactory;
+    FSocketFactory: IWsSocketFactory;
     FTlsOptions: TWsTlsOptions;
     FDispatchMode: TWsDispatchMode;
     FConnectTimeout: Integer;
@@ -100,6 +106,7 @@ type
     FWasClean: Boolean;
 
     procedure GuardTlsFactory(const TlsFactory: IWsTlsFactory);
+    procedure GuardSocketFactory(const SocketFactory: IWsSocketFactory);
     procedure GuardOptions;
     procedure GuardSizes;
     procedure GuardHandshakeTimeout;
@@ -145,8 +152,11 @@ type
     procedure SetOnReaderMessage(const Value: TWsMessageProc);
 
   public
+{$IFDEF MSWINDOWS}
     constructor Create; overload;
+{$ENDIF}
     constructor Create(const TlsFactory: IWsTlsFactory); overload;
+    constructor Create(const TlsFactory: IWsTlsFactory; const SocketFactory: IWsSocketFactory); overload;
     destructor Destroy; override;
 
     procedure Connect; overload;
@@ -224,7 +234,10 @@ uses
   WebSocket4D.Zstd.Types,
   WebSocket4D.Zstd.Loader,
   WebSocket4D.Tls.Session,
-  WebSocket4D.Tls.Indy.Factory;
+{$IFDEF MSWINDOWS}
+  WebSocket4D.Tls.Indy.Factory,
+{$ENDIF}
+  WebSocket4D.Socket.Platform;
 
 const
   AlreadyConnectedMessage    = 'WebSocket is already connected';
@@ -237,6 +250,7 @@ const
   UnexpectedControlMessage   = 'Unexpected control opcode %d';
   NoUrlMessage               = 'No URL set';
   NoTlsFactoryMessage        = 'A TLS factory is required';
+  NoSocketFactoryMessage     = 'A socket factory is required';
   InvalidSizesMessage        = 'MaxMessageSize, ReceiveBufferSize and QueueCapacity must be greater than zero';
   InvalidCloseCodeMessage    = 'Close code %d may not be sent (RFC 6455 7.4)';
   PingTooLongMessage         = 'Ping payload exceeds %d bytes';
@@ -252,17 +266,27 @@ const
 
 { TWebSocketClient }
 
+{$IFDEF MSWINDOWS}
 constructor TWebSocketClient.Create;
 begin
   const DefaultFactory: IWsTlsFactory = TWsIndyTlsFactory.Create;
   Create(DefaultFactory);
 end;
+{$ENDIF}
 
 constructor TWebSocketClient.Create(const TlsFactory: IWsTlsFactory);
 begin
+  const PlatformFactory = TWsPlatformSocket.Factory;
+  Create(TlsFactory, PlatformFactory);
+end;
+
+constructor TWebSocketClient.Create(const TlsFactory: IWsTlsFactory; const SocketFactory: IWsSocketFactory);
+begin
   inherited Create;
   GuardTlsFactory(TlsFactory);
+  GuardSocketFactory(SocketFactory);
   FTlsFactory        := TlsFactory;
+  FSocketFactory     := SocketFactory;
   FHeaders           := TStringList.Create;
   FSendLock          := TCriticalSection.Create;
   FReaderDone        := TEvent.Create(nil, True, True, '');
@@ -297,6 +321,12 @@ procedure TWebSocketClient.GuardTlsFactory(const TlsFactory: IWsTlsFactory);
 begin
   if not Assigned(TlsFactory) then
     raise EWebSocketError.Create(NoTlsFactoryMessage);
+end;
+
+procedure TWebSocketClient.GuardSocketFactory(const SocketFactory: IWsSocketFactory);
+begin
+  if not Assigned(SocketFactory) then
+    raise EWebSocketError.Create(NoSocketFactoryMessage);
 end;
 
 procedure TWebSocketClient.SendGoingAway;
@@ -462,7 +492,7 @@ end;
 procedure TWebSocketClient.OpenConnection(const Url: TWsUrl);
 begin
   const Deadline = TWsDeadline.Start(FHandshakeTimeout);
-  FTransport := TWsTransport.Create;
+  FTransport := TWsTransport.Create(FSocketFactory);
   // The watchdog cuts off what no read timeout covers, such as a TLS handshake that trickles in:
   // Shutdown makes the blocked call fail, and the expired deadline turns that into a timeout.
   const Watchdog = TWsWatchdog.Create(FHandshakeTimeout, FTransport.Shutdown);

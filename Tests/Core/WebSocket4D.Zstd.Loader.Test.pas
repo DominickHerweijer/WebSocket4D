@@ -47,12 +47,17 @@ uses
   System.IOUtils,
   WebSocket4D.Exceptions,
   WebSocket4D.Client,
-  WebSocket4D.Zstd.Loader;
+  WebSocket4D.Zstd.Loader,
+  WebSocket4D.Tls.TestFactory;
 
 const
   MissingFolderName = 'WebSocket4D.NoZstd';
   DefaultFolder     = '';
+{$IFDEF MSWINDOWS}
   LibraryName       = 'libzstd.dll';
+{$ELSE}
+  LibraryName       = 'libzstd.so.1';
+{$ENDIF}
   GuardMessage      = 'The libzstd gate must fail Connect before any network I/O';
 
 { TWsZstdLoaderTests }
@@ -131,7 +136,7 @@ end;
 procedure TWsZstdLoaderTests.ClientConnect_LibraryMissing_RaisesBeforeNetworkAndStaysClosed(const Url: string; const Compression: TWsTransportCompression);
 begin
   PointAtMissingFolder;
-  const Client = TWebSocketClient.Create;
+  const Client = TWebSocketClient.Create(TWsTestTls.Factory);
   try
     Client.TransportCompression := Compression;
 
