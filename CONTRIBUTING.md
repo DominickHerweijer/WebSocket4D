@@ -6,28 +6,30 @@ out, how to build and test it, and what a pull request needs. For security issue
 
 ## Layout
 
-The folders in `Source/` are layers: `Core` uses only the RTL, `Tls` uses `Core`, the TLS backends
-use both, and `Client` may use all of them. Tests mirror that structure, so test units never end
+The folders in `Source/` are layers: `Core` uses only the RTL, `Socket` and `Tls` use `Core`, the
+TLS backends use `Core` and `Tls`, and `Client` may use all of them. Tests mirror that structure, so test units never end
 up on a consumer's search path.
 
 ```text
 Source/
   Core/          protocol: frames, masking, UTF-8, close payload, deflate, zstd, reader,
-                 queue (RTL only, no networking; zstd loads libzstd.dll on demand)
+                 queue (RTL only, no networking; zstd loads libzstd on demand)
   Client/        client, transport, client handshake, URL parsing, mask keys
+  Socket/        socket abstraction: IWsSocket, IWsSocketFactory, Winsock and POSIX backends
   Tls/           TLS abstraction: IWsTlsFactory, IWsTlsSession, TWsTlsOptions
-    Indy/        default backend (ships with Delphi)
+    Indy/        default backend on Windows (ships with Delphi)
     TaurusTLS/   optional OpenSSL 3 backend
 Tests/
-  Core/, Client/, Tls/Indy/
+  Core/, Client/, Socket/, Tls/, Tls/Indy/
                  DUnitX fixtures, one <Unit>.Test.pas per unit, mirroring Source/;
                  WebSocket4D.Tests.dpr is the console runner
   Autobahn/      Autobahn|Testsuite conformance client and its configuration
 Samples/
   EchoBench/     local test server, functional checks and throughput benchmark
   DiscordHello/  live gateway: zlib-stream (-zstd for zstd-stream), Hello, heartbeats, ACKs
-                 (TaurusTLS; -indy for the default backend)
-packages/        runtime packages: WebSocket4D (Core, Tls, Tls/Indy, Client) and
+                 (TaurusTLS; -indy for the Indy backend on Windows)
+packages/        runtime packages: WebSocket4D (Core, Socket, Tls, Client, and Tls/Indy on
+                 Windows) and
                  WebSocket4D.TaurusTLS (Tls/TaurusTLS)
 GDK.WebSocket4D.dspec
                  DPM package spec; builds packages/WebSocket4D.dproj
@@ -42,8 +44,8 @@ change when you add a folder.
 
 ## Build and test
 
-The library is tested with RAD Studio 13 (37.0) only. It builds for Win32 and Win64; the test
-project targets Win64 and needs DUnitX for Win64. If you make it work on 10.3 to 12, say which
+The library is tested with RAD Studio 13 (37.0) only. It builds for Win32, Win64 and Linux64; the
+test project targets Win64 and Linux64 and needs DUnitX for those platforms. If you make it work on 10.3 to 12, say which
 version you built and tested with, and keep RAD Studio 13 working.
 
 The tests load real DLLs, so put these next to `bin\Win64\Release\WebSocket4D.Tests.exe` first.
@@ -69,7 +71,8 @@ The project group starts with the two runtime packages, so `build.bat` needs Tau
 from GetIt, as the DiscordHello sample does. Building a package writes its BPL and DCP to the RAD
 Studio folders under `Public\Documents\Embarcadero\Studio\37.0`, as the IDE does.
 
-Before a pull request that adds or removes units, also build both packages for Win32.
+Before a pull request that adds or removes units, also build both packages for Win32, and the
+`WebSocket4D` package for Linux64 if you have a Linux SDK (see [Linux](#linux)).
 
 The samples end up in `bin\Win64\Release`. `EchoBench.exe` runs the functional checks and the
 benchmark. `DiscordHello.exe 2` waits for two heartbeat ACKs from the live gateway over TaurusTLS,
@@ -78,6 +81,29 @@ which needs TaurusTLS 1.0.11.53 from GetIt and the OpenSSL 3 DLLs next to the ex
 zstd-stream instead of zlib-stream (with `libzstd.dll`).
 
 Do not commit binaries: DLLs, executables and build output are ignored on purpose.
+
+### Linux
+
+The test project and DiscordHello also build for Linux64. Building needs the Linux platform of RAD
+Studio and a Linux 64-bit SDK, which the SDK Manager creates from a machine or WSL distribution
+that runs PAServer. On Linux the tests use the TaurusTLS backend, so TaurusTLS's `Source` folder
+must be on the Linux64 library path. Five tests are left out there: the Indy loader tests and the
+two client tests that need Indy's TLS server, all of which are Windows only.
+
+To build the tests, run this from a RAD Studio command prompt in the repository root:
+
+```bat
+msbuild Tests\WebSocket4D.Tests.dproj /t:Build /p:Config=Release /p:Platform=Linux64
+```
+
+The tests need the distribution's OpenSSL 3 and zstd libraries, which Ubuntu installs by default.
+To run them, open the repository folder in WSL or copy the binary to the Linux machine, and run:
+
+```sh
+./bin/Linux64/Release/WebSocket4D.Tests
+```
+
+As on Windows, the DUnitX summary should report no failures and no errors.
 
 ## Autobahn|Testsuite
 

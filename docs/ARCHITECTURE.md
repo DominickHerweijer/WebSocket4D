@@ -13,8 +13,8 @@ The diagrams use Mermaid, which GitHub renders, in the GDK colours: navy boxes, 
 
 ## Types
 
-The folders in `Source/` are layers: `Core` uses only the RTL, `Tls` uses Core, the TLS backends
-use Core and Tls, and `Client` may use all of them.
+The folders in `Source/` are layers: `Core` uses only the RTL, `Socket` and `Tls` use Core, the
+TLS backends use Core and Tls, and `Client` may use all of them.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#002151", "primaryTextColor": "#ffffff", "primaryBorderColor": "#65BA13", "lineColor": "#65BA13", "secondaryColor": "#1A4A86", "tertiaryColor": "#E3EBF5", "classText": "#ffffff", "textColor": "#708096"}}}%%
@@ -77,6 +77,21 @@ classDiagram
   class TWsTaurusTlsFactory
   class TWsTaurusTlsSession
 
+  class IWsSocketFactory {
+    <<interface>>
+    +Wrap(Handle) IWsSocket
+  }
+  class IWsSocket {
+    <<interface>>
+    +Receive(Buffer, Count) Integer
+    +Send(Buffer, Count) Integer
+    +Wait(Direction, TimeoutMs) Integer
+    +Shutdown()
+    +PrepareThread()
+  }
+  class TWsWinsockSocket
+  class TWsPosixSocket
+
   TWebSocketClient --> IWsTlsFactory : new session per Connect
   TWebSocketClient *-- TWsTransport
   TWebSocketClient *-- TWsFrameReader
@@ -84,11 +99,16 @@ classDiagram
   TWebSocketClient *-- TWsDeflater
   TWebSocketClient ..> TWsHandshake : upgrade
   TWsTransport o-- IWsTlsSession : wss only
+  TWsTransport --> IWsSocketFactory : wraps each connection
+  TWsTransport *-- IWsSocket
+  IWsSocketFactory ..> IWsSocket : creates
+  TWsWinsockSocket ..|> IWsSocket
+  TWsPosixSocket ..|> IWsSocket
   IWsTlsFactory ..> IWsTlsSession : creates
   TWsFrameReader --> TWsSpscQueue : fills slots
   TWsFrameReader *-- TWsInflater
   TWsFrameReader *-- TWsZstdInflater : compress=zstd-stream
-  TWsZstdInflater ..> TWsZstdLoader : libzstd.dll
+  TWsZstdInflater ..> TWsZstdLoader : libzstd
   TWebSocketClient ..> TWsZstdLoader : Ensure before connecting
   TWsIndyTlsFactory ..|> IWsTlsFactory
   TWsTaurusTlsFactory ..|> IWsTlsFactory
@@ -96,9 +116,23 @@ classDiagram
   TWsTaurusTlsSession ..|> IWsTlsSession
 ```
 
-`TWsIndyTlsFactory` is the default, used by the parameterless constructor.
-`TWsTaurusTlsFactory` is only compiled in when a project adds `Source/Tls/TaurusTLS` and passes
-it to `TWebSocketClient.Create(TlsFactory)`.
+`TWsIndyTlsFactory` is the default, used by the parameterless constructor, which exists on Windows
+only because the Indy backend does. `TWsTaurusTlsFactory` is only compiled in when a project adds
+`Source/Tls/TaurusTLS` and passes it to `TWebSocketClient.Create(TlsFactory)`.
+
+The socket factory is chosen the same way. The constructors without one use
+`TWsPlatformSocket.Factory`, which the compiler sets to `TWsWinsockSocket` on Windows and to
+`TWsPosixSocket` on other platforms; `TWebSocketClient.Create(TlsFactory, SocketFactory)` takes
+another one. The transport asks the factory to wrap each connection once Indy has opened it, and
+from then on makes every operating system call through `IWsSocket`. The calls return the system
+result instead of raising, so the transport can tell an error from a shutdown it started itself.
+
+The two backends differ where the platforms do. The POSIX backend waits with `poll`, because
+`select` cannot watch a descriptor numbered 1024 or higher, and retries calls that a signal
+interrupts. A write to a connection the peer has closed raises `SIGPIPE` on Linux, which ends the
+process by default: plain sends pass `MSG_NOSIGNAL`, and because OpenSSL writes to the socket
+itself, the transport calls `PrepareThread` before every TLS read or write, which blocks `SIGPIPE`
+for the calling thread. On Windows, `PrepareThread` does nothing.
 
 ## Connecting
 
@@ -113,7 +147,7 @@ sequenceDiagram
   participant Server
 
   App->>Client: Connect('wss://...')
-  Note over Client: zstd-stream only: TWsZstdLoader.Ensure checks libzstd.dll
+  Note over Client: zstd-stream only: TWsZstdLoader.Ensure checks libzstd
   Client->>Factory: CreateSession(TlsOptions)
   Note over Factory: loader Ensure: DLLs and functions present
   Factory-->>Client: fresh session
@@ -121,6 +155,7 @@ sequenceDiagram
   Client->>Transport: Connect(Host, Port, Timeout, Session)
   Transport->>Session: Attach(TIdTCPClient, Host)
   Transport->>Server: TCP connect (Indy, PassThrough)
+  Note over Transport: SocketFactory.Wrap(handle) gives the IWsSocket
   Transport->>Server: TLS handshake (PassThrough off)
   Transport->>Session: PrepareIo
   Note over Transport: socket switches to non-blocking
@@ -131,14 +166,15 @@ sequenceDiagram
   Client-->>App: OnOpen
 ```
 
-For `ws://`, the factory is not asked and the transport gets no session: reads and writes go
-straight to `recv` and `send`.
+For `ws://`, the TLS factory is not asked and the transport gets no session: reads and writes go
+straight to `IWsSocket.Receive` and `IWsSocket.Send`.
 
 Each backend has one loader (`TWsIndyLoader`, `TWsTaurusLoader`) that the factory calls before it
 creates a session. The loader is the only place that raises `EWebSocketTlsLibraryError`: missing
 DLLs, an unsupported version and missing functions all fail there, before any network I/O. The
 session, the root store and the reader thread can therefore assume that every OpenSSL function
-they call exists. `TWsZstdLoader` does the same for `libzstd.dll` and raises
+they call exists. `TWsZstdLoader` does the same for libzstd (`libzstd.dll` on Windows,
+`libzstd.so.1` on Linux) and raises
 `EWebSocketCompressionLibraryError`; `Connect` calls it before it connects when zstd-stream is
 used.
 
@@ -160,7 +196,7 @@ sequenceDiagram
 
   loop until the connection closes
     RT->>Transport: Read(Buffer, Capacity)
-    Transport->>Server: SSL_read or recv
+    Transport->>Server: SSL_read or IWsSocket.Receive
     Transport-->>RT: bytes
     RT->>Reader: Feed(Buffer, Count)
     Reader->>Queue: TryAcquire slot, append payload
@@ -197,5 +233,5 @@ sequenceDiagram
   Client->>Client: deflate (if negotiated and large enough)
   Client->>Client: encode header, copy payload masked with a fresh key
   Client->>Transport: Write(Frame)
-  Transport->>Server: SSL_write or send
+  Transport->>Server: SSL_write or IWsSocket.Send
 ```
