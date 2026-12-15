@@ -56,7 +56,7 @@ classDiagram
   class TWsInflater
   class TWsZstdInflater
   class TWsZstdLoader {
-    +Ensure()
+    +Ensure(Libraries)
     +LibraryFolder
   }
   class TWsDeflater
@@ -68,7 +68,7 @@ classDiagram
   class IWsTlsSession {
     <<interface>>
     +Attach(Client, Host)
-    +PrepareIo()
+    +PrepareIo(Socket)
     +Read(Buffer, Count) TWsTlsIo
     +Write(Buffer, Count) TWsTlsIo
   }
@@ -77,10 +77,19 @@ classDiagram
   class TWsTaurusTlsFactory
   class TWsTaurusTlsSession
 
-  class IWsSocketFactory {
+  class IWsPlatform {
     <<interface>>
     +Wrap(Handle) IWsSocket
+    +FillRandom(Buffer, Count)
+    +Libraries() IWsLibraryLoader
   }
+  class IWsLibraryLoader {
+    <<interface>>
+    +LoadLibrary(Path, ErrorText)
+    +GetExport(Module, Name)
+  }
+  class TWsWindowsPlatform
+  class TWsLinuxPlatform
   class IWsSocket {
     <<interface>>
     +Receive(Buffer, Count) Integer
@@ -90,20 +99,27 @@ classDiagram
     +PrepareThread()
   }
   class TWsWinsockSocket
-  class TWsPosixSocket
+  class TWsLinuxSocket
 
   TWebSocketClient --> IWsTlsFactory : new session per Connect
+  TWebSocketClient --> IWsPlatform : sockets, mask keys, libzstd
   TWebSocketClient *-- TWsTransport
   TWebSocketClient *-- TWsFrameReader
   TWebSocketClient *-- TWsSpscQueue
   TWebSocketClient *-- TWsDeflater
   TWebSocketClient ..> TWsHandshake : upgrade
   TWsTransport o-- IWsTlsSession : wss only
-  TWsTransport --> IWsSocketFactory : wraps each connection
+  TWsTransport --> IWsPlatform : wraps each connection
   TWsTransport *-- IWsSocket
-  IWsSocketFactory ..> IWsSocket : creates
+  IWsPlatform ..> IWsSocket : creates
+  IWsPlatform ..> IWsLibraryLoader : Libraries
+  TWsWindowsPlatform ..|> IWsPlatform
+  TWsLinuxPlatform ..|> IWsPlatform
+  TWsWindowsPlatform ..> TWsWinsockSocket : creates
+  TWsLinuxPlatform ..> TWsLinuxSocket : creates
   TWsWinsockSocket ..|> IWsSocket
-  TWsPosixSocket ..|> IWsSocket
+  TWsLinuxSocket ..|> IWsSocket
+  TWsZstdLoader --> IWsLibraryLoader : loads libzstd
   IWsTlsFactory ..> IWsTlsSession : creates
   TWsFrameReader --> TWsSpscQueue : fills slots
   TWsFrameReader *-- TWsInflater
@@ -116,18 +132,20 @@ classDiagram
   TWsTaurusTlsSession ..|> IWsTlsSession
 ```
 
-`TWsIndyTlsFactory` is the default, used by the parameterless constructor, which exists on Windows
-only because the Indy backend does. `TWsTaurusTlsFactory` is only compiled in when a project adds
-`Source/Tls/TaurusTLS` and passes it to `TWebSocketClient.Create(TlsFactory)`.
+`TWebSocketClient.Create(TlsFactory, Platform)` takes both the TLS backend and the platform, so
+no unit of the library chooses either by itself. `TWsDefaults` (`Source/WebSocket4D.Defaults.pas`)
+is the one place that does, with a conditional `uses` clause: Indy and `TWsWindowsPlatform` on
+Windows, TaurusTLS and `TWsLinuxPlatform` on Linux. `TWsTaurusTlsFactory` is compiled into a
+Windows program only when the program uses it.
 
-The socket factory is chosen the same way. The constructors without one use
-`TWsPlatformSocket.Factory`, which the compiler sets to `TWsWinsockSocket` on Windows and to
-`TWsPosixSocket` on other platforms; `TWebSocketClient.Create(TlsFactory, SocketFactory)` takes
-another one. The transport asks the factory to wrap each connection once Indy has opened it, and
-from then on makes every operating system call through `IWsSocket`. The calls return the system
-result instead of raising, so the transport can tell an error from a shutdown it started itself.
+The transport asks the platform to wrap each connection once Indy has opened it, and from then on
+makes every operating system call through `IWsSocket`. The calls return the system result instead
+of raising, so the transport can tell an error from a shutdown it started itself. The mask keys
+take random bytes from `FillRandom`, 256 keys at a time. `TWsZstdLoader` lives in `Core`, which
+may use only the RTL, so it depends on `IWsLibraryLoader`, which is declared in `Core`;
+`IWsPlatform.Libraries` hands out that part of the platform.
 
-The two backends differ where the platforms do. The POSIX backend waits with `poll`, because
+The two platforms differ where the operating systems do. The Linux socket waits with `poll`, because
 `select` cannot watch a descriptor numbered 1024 or higher, and retries calls that a signal
 interrupts. A write to a connection the peer has closed raises `SIGPIPE` on Linux, which ends the
 process by default: plain sends pass `MSG_NOSIGNAL`, and because OpenSSL writes to the socket
@@ -155,7 +173,7 @@ sequenceDiagram
   Client->>Transport: Connect(Host, Port, Timeout, Session)
   Transport->>Session: Attach(TIdTCPClient, Host)
   Transport->>Server: TCP connect (Indy, PassThrough)
-  Note over Transport: SocketFactory.Wrap(handle) gives the IWsSocket
+  Note over Transport: Platform.Wrap(handle) gives the IWsSocket
   Transport->>Server: TLS handshake (PassThrough off)
   Transport->>Session: PrepareIo
   Note over Transport: socket switches to non-blocking
