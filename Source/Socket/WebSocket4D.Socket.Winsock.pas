@@ -2,14 +2,13 @@ unit WebSocket4D.Socket.Winsock;
 
 interface
 
-{$IFDEF MSWINDOWS}
-
 uses
   Winapi.Winsock2,
   WebSocket4D.Socket;
 
 type
   /// Winsock. Wait uses select, which on Windows has no limit on the handle value.
+  /// Compile this unit for Windows targets only; TWsWindowsPlatform wraps handles with it.
   TWsWinsockSocket = class(TInterfacedObject, IWsSocket)
   private const
     MillisecondsPerSec = 1000;
@@ -32,16 +31,7 @@ type
     procedure PrepareThread;
   end;
 
-  TWsWinsockSocketFactory = class(TInterfacedObject, IWsSocketFactory)
-  public
-    function Wrap(const Handle: TWsSocketHandle): IWsSocket;
-  end;
-
-{$ENDIF}
-
 implementation
-
-{$IFDEF MSWINDOWS}
 
 uses
   WebSocket4D.Types;
@@ -130,14 +120,5 @@ procedure TWsWinsockSocket.PrepareThread;
 begin
   // Winsock raises no signal for a write to a closed connection.
 end;
-
-{ TWsWinsockSocketFactory }
-
-function TWsWinsockSocketFactory.Wrap(const Handle: TWsSocketHandle): IWsSocket;
-begin
-  Result := TWsWinsockSocket.Create(Handle);
-end;
-
-{$ENDIF}
 
 end.

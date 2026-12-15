@@ -49,7 +49,7 @@ uses
   WebSocket4D.Tls.Types,
   WebSocket4D.Tls.DelayedFactory,
   WebSocket4D.Socket,
-  WebSocket4D.Socket.Platform,
+  WebSocket4D.Defaults,
   WebSocket4D.Socket.CountingFactory;
 
 const
@@ -65,7 +65,7 @@ const
 
 procedure TWsTransportTests.Setup;
 begin
-  FTransport := TWsTransport.Create(TWsPlatformSocket.Factory);
+  FTransport := TWsTransport.Create(TWsDefaults.Platform);
 end;
 
 procedure TWsTransportTests.TearDown;

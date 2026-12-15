@@ -17,9 +17,7 @@ type
     DefaultAcks    = 2;
     PollMs         = 250;
     MaxPrintLength = 300;
-{$IFDEF MSWINDOWS}
     IndySwitch     = 'indy';
-{$ENDIF}
     ZstdSwitch     = 'zstd';
 
   private
@@ -45,7 +43,8 @@ implementation
 
 uses
   WebSocket4D.Tls.Factory,
-  WebSocket4D.Tls.TaurusTLS.Factory;
+  WebSocket4D.Tls.TaurusTLS.Factory,
+  WebSocket4D.Defaults;
 
 const
   ConnectedFormat = 'Connected to %s';
@@ -76,15 +75,14 @@ end;
 
 class function TDiscordHelloRunner.CreateClient: TWebSocketClient;
 begin
-{$IFDEF MSWINDOWS}
-  // Indy's TLS backend exists on Windows only.
+  // -indy asks for the platform's default backend: Indy on Windows. Indy's backend exists
+  // on Windows only, so on Linux the default is TaurusTLS and the switch changes nothing.
   const IsIndy = FindCmdLineSwitch(IndySwitch);
   if IsIndy then
-    Exit(TWebSocketClient.Create);
-{$ENDIF}
+    Exit(TWsDefaults.CreateClient);
 
   const TaurusFactory: IWsTlsFactory = TWsTaurusTlsFactory.Create;
-  Result := TWebSocketClient.Create(TaurusFactory);
+  Result := TWsDefaults.CreateClient(TaurusFactory);
 end;
 
 class function TDiscordHelloRunner.GatewayUrl: string;

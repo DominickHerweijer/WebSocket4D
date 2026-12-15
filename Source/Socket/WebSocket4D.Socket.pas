@@ -45,9 +45,8 @@ type
     procedure PrepareThread;
   end;
 
-  /// Wraps the handle of a connection the transport has opened. The client takes a
-  /// factory in its constructor; TWsPlatformSocket.Factory is the default for the
-  /// platform the code is compiled for.
+  /// Wraps the handle of a connection the transport has opened. IWsPlatform extends
+  /// it; the transport needs only this part.
   IWsSocketFactory = interface
     ['{8D4B2C70-1F9E-4A36-B5D8-0C6E3A7F9B12}']
     function Wrap(const Handle: TWsSocketHandle): IWsSocket;

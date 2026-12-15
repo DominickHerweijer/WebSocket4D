@@ -6,6 +6,7 @@ uses
   IdTCPClient,
   TaurusTLS,
   TaurusTLSHeaders_types,
+  WebSocket4D.Socket,
   WebSocket4D.Tls.Types,
   WebSocket4D.Tls.Session;
 
@@ -18,6 +19,7 @@ type
     FOptions: TWsTlsOptions;
     FHandler: TTaurusTLSIOHandlerSocket;
     FSsl: PSSL;
+    FSocket: IWsSocket;
 
     procedure ConfigureVerification(const SslOptions: TTaurusTLSOptions);
     function ResultFor(const CallResult: Integer; const Bytes: NativeUInt): TWsTlsIo;
@@ -26,7 +28,7 @@ type
     constructor Create(const Options: TWsTlsOptions);
 
     procedure Attach(const Client: TIdTCPClient; const Host: string);
-    procedure PrepareIo;
+    procedure PrepareIo(const Socket: IWsSocket);
     function Read(const Buffer: PByte; const Count: Integer): TWsTlsIo;
     function Write(const Buffer: PByte; const Count: Integer): TWsTlsIo;
   end;
@@ -34,22 +36,9 @@ type
 implementation
 
 uses
-{$IFDEF MSWINDOWS}
-  Winapi.Winsock2,
-{$ENDIF}
   IdCTypes,
   TaurusTLSHeaders_ssl,
   TaurusTLSHeaders_err;
-
-// The error of the socket call OpenSSL made last on this thread.
-function SocketError: Integer; inline;
-begin
-{$IFDEF MSWINDOWS}
-  Result := WSAGetLastError;
-{$ELSE}
-  Result := GetLastError;
-{$ENDIF}
-end;
 
 { TWsTaurusTlsSession }
 
@@ -84,8 +73,9 @@ begin
   end;
 end;
 
-procedure TWsTaurusTlsSession.PrepareIo;
+procedure TWsTaurusTlsSession.PrepareIo(const Socket: IWsSocket);
 begin
+  FSocket := Socket;
   const SslSocket = FHandler.SSLSocket;
   FSsl := SslSocket.SSL;
   // Partial writes + moving buffer let the transport release its lock between
@@ -124,7 +114,7 @@ begin
   // SSL_ERROR_ZERO_RETURN is a clean close_notify. SSL_ERROR_SYSCALL with no
   // socket error is a TCP FIN without close_notify, which servers commonly send.
   const IsCleanClose = (Result.ErrorCode = SSL_ERROR_ZERO_RETURN);
-  const IsBareFin = ((Result.ErrorCode = SSL_ERROR_SYSCALL) and (SocketError = 0));
+  const IsBareFin = ((Result.ErrorCode = SSL_ERROR_SYSCALL) and (FSocket.LastError = 0));
   case Result.ErrorCode of
     SSL_ERROR_WANT_READ  : Result.Status := TWsTlsStatus.WantRead;
     SSL_ERROR_WANT_WRITE : Result.Status := TWsTlsStatus.WantWrite;

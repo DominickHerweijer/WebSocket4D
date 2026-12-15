@@ -15,7 +15,7 @@ uses
   WebSocket4D.Deadline,
   WebSocket4D.Watchdog,
   WebSocket4D.Client.Transport,
-  WebSocket4D.Socket,
+  WebSocket4D.Platform,
   WebSocket4D.Tls.Types,
   WebSocket4D.Tls.Factory;
 
@@ -34,13 +34,10 @@ type
   ///   that calls OnMessage. Messages are delivered in arrival order.
   /// - Send* may be called from any thread.
   ///
-  /// TLS: the parameterless constructor uses Indy's bundled OpenSSL handler and
-  /// exists on Windows only. Pass another IWsTlsFactory (e.g. TWsTaurusTlsFactory,
-  /// the only backend on Linux) to use a different backend; the factory is asked
-  /// for a fresh session on every Connect.
-  ///
-  /// Sockets: the client uses TWsPlatformSocket.Factory (Winsock or POSIX) unless
-  /// an IWsSocketFactory is passed; it wraps the handle of every new connection.
+  /// The constructor takes the TLS backend (IWsTlsFactory, asked for a fresh session
+  /// on every Connect) and the operating system (IWsPlatform: sockets, mask-key
+  /// entropy, libzstd loading). TWsDefaults.CreateClient picks both for the platform
+  /// the code is compiled for.
   TWebSocketClient = class
   private const
     DefaultQueueCapacity    = 4096;
@@ -60,7 +57,7 @@ type
     FProtocols: string;
     FHeaders: TStringList;
     FTlsFactory: IWsTlsFactory;
-    FSocketFactory: IWsSocketFactory;
+    FPlatform: IWsPlatform;
     FTlsOptions: TWsTlsOptions;
     FDispatchMode: TWsDispatchMode;
     FConnectTimeout: Integer;
@@ -106,7 +103,7 @@ type
     FWasClean: Boolean;
 
     procedure GuardTlsFactory(const TlsFactory: IWsTlsFactory);
-    procedure GuardSocketFactory(const SocketFactory: IWsSocketFactory);
+    procedure GuardPlatform(const Platform: IWsPlatform);
     procedure GuardOptions;
     procedure GuardSizes;
     procedure GuardHandshakeTimeout;
@@ -123,7 +120,7 @@ type
     function NewHandshakeTimeout: Exception;
     function ResolveTransportCompression(const Url: TWsUrl): TWsTransportCompression;
     class function RequestedTransportCompression(const Url: TWsUrl): TWsTransportCompression; static;
-    class procedure GuardCompressionLibrary(const Compression: TWsTransportCompression); static;
+    procedure GuardCompressionLibrary(const Compression: TWsTransportCompression);
     procedure PrepareSession(const Compression: TWsTransportCompression);
     procedure CreateDeflater;
     procedure ConfigureReader(const Compression: TWsTransportCompression);
@@ -152,11 +149,7 @@ type
     procedure SetOnReaderMessage(const Value: TWsMessageProc);
 
   public
-{$IFDEF MSWINDOWS}
-    constructor Create; overload;
-{$ENDIF}
-    constructor Create(const TlsFactory: IWsTlsFactory); overload;
-    constructor Create(const TlsFactory: IWsTlsFactory; const SocketFactory: IWsSocketFactory); overload;
+    constructor Create(const TlsFactory: IWsTlsFactory; const Platform: IWsPlatform);
     destructor Destroy; override;
 
     procedure Connect; overload;
@@ -233,11 +226,7 @@ uses
   WebSocket4D.Reader.Types,
   WebSocket4D.Zstd.Types,
   WebSocket4D.Zstd.Loader,
-  WebSocket4D.Tls.Session,
-{$IFDEF MSWINDOWS}
-  WebSocket4D.Tls.Indy.Factory,
-{$ENDIF}
-  WebSocket4D.Socket.Platform;
+  WebSocket4D.Tls.Session;
 
 const
   AlreadyConnectedMessage    = 'WebSocket is already connected';
@@ -250,7 +239,7 @@ const
   UnexpectedControlMessage   = 'Unexpected control opcode %d';
   NoUrlMessage               = 'No URL set';
   NoTlsFactoryMessage        = 'A TLS factory is required';
-  NoSocketFactoryMessage     = 'A socket factory is required';
+  NoPlatformMessage          = 'A platform is required';
   InvalidSizesMessage        = 'MaxMessageSize, ReceiveBufferSize and QueueCapacity must be greater than zero';
   InvalidCloseCodeMessage    = 'Close code %d may not be sent (RFC 6455 7.4)';
   PingTooLongMessage         = 'Ping payload exceeds %d bytes';
@@ -266,27 +255,13 @@ const
 
 { TWebSocketClient }
 
-{$IFDEF MSWINDOWS}
-constructor TWebSocketClient.Create;
-begin
-  const DefaultFactory: IWsTlsFactory = TWsIndyTlsFactory.Create;
-  Create(DefaultFactory);
-end;
-{$ENDIF}
-
-constructor TWebSocketClient.Create(const TlsFactory: IWsTlsFactory);
-begin
-  const PlatformFactory = TWsPlatformSocket.Factory;
-  Create(TlsFactory, PlatformFactory);
-end;
-
-constructor TWebSocketClient.Create(const TlsFactory: IWsTlsFactory; const SocketFactory: IWsSocketFactory);
+constructor TWebSocketClient.Create(const TlsFactory: IWsTlsFactory; const Platform: IWsPlatform);
 begin
   inherited Create;
   GuardTlsFactory(TlsFactory);
-  GuardSocketFactory(SocketFactory);
+  GuardPlatform(Platform);
   FTlsFactory        := TlsFactory;
-  FSocketFactory     := SocketFactory;
+  FPlatform          := Platform;
   FHeaders           := TStringList.Create;
   FSendLock          := TCriticalSection.Create;
   FReaderDone        := TEvent.Create(nil, True, True, '');
@@ -301,7 +276,7 @@ begin
   FValidateUtf8      := True;
 
   FTlsOptions.VerifyPeer := True;
-  FMaskKeys.Init;
+  FMaskKeys.Init(Platform);
 end;
 
 destructor TWebSocketClient.Destroy;
@@ -323,10 +298,10 @@ begin
     raise EWebSocketError.Create(NoTlsFactoryMessage);
 end;
 
-procedure TWebSocketClient.GuardSocketFactory(const SocketFactory: IWsSocketFactory);
+procedure TWebSocketClient.GuardPlatform(const Platform: IWsPlatform);
 begin
-  if not Assigned(SocketFactory) then
-    raise EWebSocketError.Create(NoSocketFactoryMessage);
+  if not Assigned(Platform) then
+    raise EWebSocketError.Create(NoPlatformMessage);
 end;
 
 procedure TWebSocketClient.SendGoingAway;
@@ -469,12 +444,12 @@ begin
   end;
 end;
 
-class procedure TWebSocketClient.GuardCompressionLibrary(const Compression: TWsTransportCompression);
+procedure TWebSocketClient.GuardCompressionLibrary(const Compression: TWsTransportCompression);
 begin
   const IsZstdStream = (Compression = TWsTransportCompression.ZstdStream);
   if IsZstdStream then
   begin
-    TWsZstdLoader.Ensure;
+    TWsZstdLoader.Ensure(FPlatform.Libraries);
   end;
 end;
 
@@ -492,7 +467,7 @@ end;
 procedure TWebSocketClient.OpenConnection(const Url: TWsUrl);
 begin
   const Deadline = TWsDeadline.Start(FHandshakeTimeout);
-  FTransport := TWsTransport.Create(FSocketFactory);
+  FTransport := TWsTransport.Create(FPlatform);
   // The watchdog cuts off what no read timeout covers, such as a TLS handshake that trickles in:
   // Shutdown makes the blocked call fail, and the expired deadline turns that into a timeout.
   const Watchdog = TWsWatchdog.Create(FHandshakeTimeout, FTransport.Shutdown);

@@ -233,7 +233,7 @@ end;
 
 procedure TWsTransport.PrepareTlsIo;
 begin
-  FTls.PrepareIo;
+  FTls.PrepareIo(FSocket);
   const NonBlockingResult = FSocket.SetNonBlocking;
   CheckSocketResult(NonBlockingResult, OperationNonBlocking);
 end;

@@ -10,7 +10,7 @@ uses
   WebSocket4D.Socket;
 
 type
-  /// Runs against the backend of the platform under test (Winsock or POSIX), over a
+  /// Runs against the socket of the platform under test (Winsock or Linux), over a
   /// loopback connection to an Indy server.
   [TestFixture]
   TWsPlatformSocketTests = class
@@ -54,7 +54,7 @@ uses
   System.Classes,
   System.SyncObjs,
   IdGlobal,
-  WebSocket4D.Socket.Platform;
+  WebSocket4D.Defaults;
 
 const
   LocalHost       = '127.0.0.1';
@@ -103,7 +103,7 @@ begin
   FClient.Connect;
 
   const Handle = TWsSocketHandle(FClient.Socket.Binding.Handle);
-  const Factory = TWsPlatformSocket.Factory;
+  const Factory = TWsDefaults.Platform;
   FSocket := Factory.Wrap(Handle);
 end;
 

@@ -1,18 +1,17 @@
-unit WebSocket4D.Socket.Posix;
+unit WebSocket4D.Socket.Linux;
 
 interface
-
-{$IFDEF POSIX}
 
 uses
   WebSocket4D.Socket;
 
 type
-  /// POSIX sockets. Wait uses poll, because select cannot watch a descriptor numbered
-  /// FD_SETSIZE (1024) or higher, which a busy process reaches easily. On Linux, Send
+  /// POSIX sockets on Linux. Wait uses poll, because select cannot watch a descriptor
+  /// numbered FD_SETSIZE (1024) or higher, which a busy process reaches easily. Send
   /// passes MSG_NOSIGNAL so a write to a closed connection fails with EPIPE instead of
-  /// raising SIGPIPE, whose default action ends the process.
-  TWsPosixSocket = class(TInterfacedObject, IWsSocket)
+  /// raising SIGPIPE, whose default action ends the process. Compile this unit for Linux
+  /// targets only; TWsLinuxPlatform wraps handles with it.
+  TWsLinuxSocket = class(TInterfacedObject, IWsSocket)
   private
     FHandle: Integer;
 
@@ -30,16 +29,7 @@ type
     procedure PrepareThread;
   end;
 
-  TWsPosixSocketFactory = class(TInterfacedObject, IWsSocketFactory)
-  public
-    function Wrap(const Handle: TWsSocketHandle): IWsSocket;
-  end;
-
-{$ENDIF}
-
 implementation
-
-{$IFDEF POSIX}
 
 uses
   Posix.Base,
@@ -53,8 +43,7 @@ uses
   WebSocket4D.Deadline;
 
 type
-  // poll.h; the RTL does not declare poll. The layout and the event bits below are
-  // the same on Linux and macOS.
+  // poll.h; the RTL does not declare poll.
   TPollFd = record
     Descriptor: Integer;
     Events: Smallint;
@@ -65,14 +54,9 @@ const
   PollIn  = $0001;
   PollOut = $0004;
   NoFlags = 0;
-{$IFDEF LINUX}
   {$WARN SYMBOL_PLATFORM OFF}
   SendFlags = MSG_NOSIGNAL;
   {$WARN SYMBOL_PLATFORM ON}
-{$ELSE}
-  // Without MSG_NOSIGNAL (macOS, BSD), Send blocks SIGPIPE for the thread instead.
-  SendFlags = NoFlags;
-{$ENDIF}
 
 function poll(var Descriptors: TPollFd; const Count: Cardinal; const TimeoutMs: Integer): Integer; cdecl;
   external libc name _PU + 'poll';
@@ -80,32 +64,29 @@ function poll(var Descriptors: TPollFd; const Count: Cardinal; const TimeoutMs: 
 threadvar
   IsSigPipeBlocked: Boolean;
 
-{ TWsPosixSocket }
+{ TWsLinuxSocket }
 
-constructor TWsPosixSocket.Create(const Handle: TWsSocketHandle);
+constructor TWsLinuxSocket.Create(const Handle: TWsSocketHandle);
 begin
   inherited Create;
   FHandle := Integer(Handle);
 end;
 
-function TWsPosixSocket.Receive(const Buffer: PByte; const Count: Integer): Integer;
+function TWsLinuxSocket.Receive(const Buffer: PByte; const Count: Integer): Integer;
 begin
   repeat
     Result := Integer(Posix.SysSocket.recv(FHandle, Buffer^, Count, NoFlags));
   until (Result <> TWsSocketResult.Failed) or (errno <> EINTR);
 end;
 
-function TWsPosixSocket.Send(const Buffer: PByte; const Count: Integer): Integer;
+function TWsLinuxSocket.Send(const Buffer: PByte; const Count: Integer): Integer;
 begin
-{$IFNDEF LINUX}
-  PrepareThread;
-{$ENDIF}
   repeat
     Result := Integer(Posix.SysSocket.send(FHandle, Buffer^, Count, SendFlags));
   until (Result <> TWsSocketResult.Failed) or (errno <> EINTR);
 end;
 
-function TWsPosixSocket.Wait(const Direction: TWsSocketDirection; const TimeoutMs: Integer): Integer;
+function TWsLinuxSocket.Wait(const Direction: TWsSocketDirection; const TimeoutMs: Integer): Integer;
 begin
   var Descriptor: TPollFd;
   Descriptor.Descriptor := FHandle;
@@ -140,19 +121,19 @@ begin
   end;
 end;
 
-function TWsPosixSocket.SetNoDelay: Integer;
+function TWsLinuxSocket.SetNoDelay: Integer;
 begin
   var NoDelay: Integer := 1;
   Result := setsockopt(FHandle, IPPROTO_TCP, TCP_NODELAY, NoDelay, SizeOf(NoDelay));
 end;
 
-function TWsPosixSocket.SetReceiveBufferSize(const Size: Integer): Integer;
+function TWsLinuxSocket.SetReceiveBufferSize(const Size: Integer): Integer;
 begin
   var BufferSize := Size;
   Result := setsockopt(FHandle, SOL_SOCKET, SO_RCVBUF, BufferSize, SizeOf(BufferSize));
 end;
 
-function TWsPosixSocket.SetNonBlocking: Integer;
+function TWsLinuxSocket.SetNonBlocking: Integer;
 begin
   const Flags = fcntl(FHandle, F_GETFL);
   if Flags = TWsSocketResult.Failed then
@@ -160,17 +141,17 @@ begin
   Result := fcntl(FHandle, F_SETFL, Flags or O_NONBLOCK);
 end;
 
-procedure TWsPosixSocket.Shutdown;
+procedure TWsLinuxSocket.Shutdown;
 begin
   Posix.SysSocket.shutdown(FHandle, SHUT_RDWR);
 end;
 
-function TWsPosixSocket.LastError: Integer;
+function TWsLinuxSocket.LastError: Integer;
 begin
   Result := errno;
 end;
 
-procedure TWsPosixSocket.PrepareThread;
+procedure TWsLinuxSocket.PrepareThread;
 begin
   // OpenSSL writes to the socket with write(), which raises SIGPIPE on a closed
   // connection. Blocking it for the thread turns that into an EPIPE error, without
@@ -185,14 +166,5 @@ begin
   pthread_sigmask(SIG_BLOCK, @SignalSet, nil);
   IsSigPipeBlocked := True;
 end;
-
-{ TWsPosixSocketFactory }
-
-function TWsPosixSocketFactory.Wrap(const Handle: TWsSocketHandle): IWsSocket;
-begin
-  Result := TWsPosixSocket.Create(Handle);
-end;
-
-{$ENDIF}
 
 end.

@@ -23,14 +23,14 @@ type
 implementation
 
 uses
-  WebSocket4D.Socket.Platform;
+  WebSocket4D.Defaults;
 
 { TWsCountingSocketFactory }
 
 constructor TWsCountingSocketFactory.Create;
 begin
   inherited Create;
-  FInner := TWsPlatformSocket.Factory;
+  FInner := TWsDefaults.Platform;
 end;
 
 function TWsCountingSocketFactory.Wrap(const Handle: TWsSocketHandle): IWsSocket;
