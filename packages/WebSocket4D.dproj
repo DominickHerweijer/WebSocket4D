@@ -114,6 +114,7 @@
         <DCCReference Include="..\Source\Platform\WebSocket4D.Platform.Linux.pas"/>
         <DCCReference Include="..\Source\Client\WebSocket4D.Client.Transport.pas"/>
         <DCCReference Include="..\Source\Client\WebSocket4D.Client.pas"/>
+        <DCCReference Include="..\Source\WebSocket4D.Defaults.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

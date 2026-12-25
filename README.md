@@ -65,15 +65,15 @@ only the units your code uses, so the folders above work for both. For the Tauru
 also add `Source\Tls\TaurusTLS` (see [TLS](#tls)); on Linux you need it for `WebSocket4D.Defaults`.
 
 The `packages` folder has two runtime packages. `WebSocket4D` builds for Win32, Win64 and Linux64
-and contains the platform units of the target, and the Indy backend on Windows only;
-`WebSocket4D.TaurusTLS` builds for Win32 and Win64, so on Linux you add the TaurusTLS backend from
-source instead. `WebSocket4D.Defaults` is in neither package, because on Linux it uses TaurusTLS:
-to use it with the packages, add the `Source` folder to your search path. There are no
-design-time packages, because the library has no components.
+and contains the platform units of the target, and on Windows also the Indy backend and
+`WebSocket4D.Defaults`. `WebSocket4D.TaurusTLS` builds for Win32 and Win64, so on Linux you add the
+TaurusTLS backend from source instead. `WebSocket4D.Defaults` is not in the Linux64 package,
+because there it uses TaurusTLS; to use it on Linux, add the `Source` folder to your search path.
+There are no design-time packages, because the library has no components.
 
 | Package | Contains | Requires |
 |---|---|---|
-| `packages\WebSocket4D.dproj` | Core, client, sockets, TLS abstraction, the platform units of the target and, on Windows, the Indy backend | `rtl` and Indy, which ship with Delphi |
+| `packages\WebSocket4D.dproj` | Core, client, sockets, TLS abstraction, the platform units of the target and, on Windows, the Indy backend and `WebSocket4D.Defaults` | `rtl` and Indy, which ship with Delphi |
 | `packages\WebSocket4D.TaurusTLS.dproj` | The TaurusTLS backend | `WebSocket4D` and `TaurusTLS_RT` (TaurusTLS 1.0.11.53 from GetIt) |
 
 Build `WebSocket4D` first; if you do not use TaurusTLS, it is the only package you need. The
@@ -90,9 +90,8 @@ DPM builds the `WebSocket4D` package for RAD Studio 11 to 13, Win32 and Win64 (o
 see [Requirements](#requirements)). Indy is declared as a bundled dependency, so DPM uses the Indy
 that ships with Delphi. The TaurusTLS backend is not part of the DPM package, because TaurusTLS
 comes from GetIt; to use it, add `Source\Tls\TaurusTLS` and TaurusTLS's `Source` folder to your
-search path, or build `packages\WebSocket4D.TaurusTLS.dproj`. `WebSocket4D.Defaults` is not part
-of the DPM package either; without it, pass the objects yourself, as shown in
-[Platform](#platform).
+search path, or build `packages\WebSocket4D.TaurusTLS.dproj`. The package includes
+`WebSocket4D.Defaults`, so `TWsDefaults.CreateClient` works as shown below.
 
 ## Getting started
 
@@ -260,10 +259,10 @@ const Client = TWebSocketClient.Create(TlsFactory, Platform);
 
 On Linux, a write to a connection the peer has closed raises `SIGPIPE`, whose default action ends
 the process. Plain `ws://` sends avoid it with `MSG_NOSIGNAL`. OpenSSL writes to the socket
-itself, so before a thread reads or writes through TLS, the client blocks `SIGPIPE` for that
-thread; the write then fails with an error instead. The process's signal handling is left alone,
-but a thread of yours that has connected or sent on a `wss://` connection keeps `SIGPIPE` blocked
-afterwards.
+itself, so before a thread reads, writes or disconnects through TLS, the client blocks `SIGPIPE`
+for that thread; the write then fails with an error instead. The process's signal handling is left
+alone, but a thread of yours that has connected, sent or disconnected on a `wss://` connection keeps
+`SIGPIPE` blocked afterwards.
 
 To replace the platform, for example to count or fail socket calls in a test, implement
 `IWsPlatform` and pass it to the constructor in the same way.

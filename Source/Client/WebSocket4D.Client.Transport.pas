@@ -407,6 +407,12 @@ begin
     Exit;
 
   FIsShutdown := True;
+  // Disconnecting the client frees its TLS session, and SSL_shutdown then writes to a socket
+  // that is already shut down, on a thread that may not have used the connection before.
+  if Assigned(FTls) then
+  begin
+    FSocket.PrepareThread;
+  end;
   FTls        := nil;
   FHasSocket  := False;
   try

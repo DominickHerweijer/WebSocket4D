@@ -22,12 +22,13 @@ Source/
     Indy/        default backend on Windows (ships with Delphi)
     TaurusTLS/   OpenSSL 3 backend; the only one on Linux
   WebSocket4D.Defaults.pas
-                 TWsDefaults: platform and TLS backend for the target; in no package
+                 TWsDefaults: platform and TLS backend for the target; packaged on Windows only
 Tests/
-  Core/, Client/, Socket/, Tls/, Tls/Indy/
+  Core/, Client/, Socket/, Tls/, Tls/Indy/, Tls/TaurusTLS/
                  DUnitX fixtures, one <Unit>.Test.pas per unit, mirroring Source/
                  (WebSocket4D.Client.TlsServer.Test.pas, which needs Indy's TLS server,
-                 is listed for Windows only);
+                 is listed for Windows only, and
+                 WebSocket4D.Client.TlsDisconnect.Linux.Test.pas for Linux only);
                  WebSocket4D.Tests.dpr is the console runner
   Autobahn/      Autobahn|Testsuite conformance client and its configuration
 Samples/
@@ -35,7 +36,7 @@ Samples/
   DiscordHello/  live gateway: zlib-stream (-zstd for zstd-stream), Hello, heartbeats, ACKs
                  (TaurusTLS; -indy for the platform's default backend, Indy on Windows)
 packages/        runtime packages: WebSocket4D (Core, Socket, Platform, Tls, Client, and
-                 Tls/Indy on Windows) and WebSocket4D.TaurusTLS (Tls/TaurusTLS)
+                 Tls/Indy and Defaults on Windows) and WebSocket4D.TaurusTLS (Tls/TaurusTLS)
 GDK.WebSocket4D.dspec
                  DPM package spec; builds packages/WebSocket4D.dproj
 ```
@@ -43,8 +44,10 @@ GDK.WebSocket4D.dspec
 A new unit in `Source/` also goes into its package: add it to the `contains` clause of the
 `.dpk` and as a `DCCReference` in the `.dproj` (the IDE does both when you add the unit to the
 package). A unit for one platform goes inside the `{$IFDEF}` block of that platform in the
-`.dpk` and in the `.dpr` files. `WebSocket4D.Defaults` is the exception: it is in no package. The `.dspec` picks up every `.pas` file in the folders it lists, so it only needs a
-change when you add a folder.
+`.dpk` and in the `.dpr` files. `WebSocket4D.Defaults` compiles for both platforms, but
+in the `.dpk` it goes in the Windows block, because on Linux it needs TaurusTLS. The `.dspec`
+lists that unit by name and picks up every `.pas` file in the folders it lists, so it only needs
+a change when you add a folder or a unit directly in `Source/`.
 
 [coding-rules.md](coding-rules.md) has the rules that go with this structure, including where
 code for one platform may go.

@@ -149,8 +149,9 @@ The two platforms differ where the operating systems do. The Linux socket waits 
 `select` cannot watch a descriptor numbered 1024 or higher, and retries calls that a signal
 interrupts. A write to a connection the peer has closed raises `SIGPIPE` on Linux, which ends the
 process by default: plain sends pass `MSG_NOSIGNAL`, and because OpenSSL writes to the socket
-itself, the transport calls `PrepareThread` before every TLS read or write, which blocks `SIGPIPE`
-for the calling thread. On Windows, `PrepareThread` does nothing.
+itself, the transport calls `PrepareThread` before every TLS read or write and before it closes a
+TLS connection, which blocks `SIGPIPE` for the calling thread. On Windows, `PrepareThread` does
+nothing.
 
 ## Connecting
 

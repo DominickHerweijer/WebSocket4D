@@ -10,9 +10,10 @@ uses
 type
   /// The platform and TLS backend for the target the code is compiled for: Windows uses
   /// TWsWindowsPlatform and Indy's TLS backend, Linux uses TWsLinuxPlatform and TaurusTLS.
-  /// This is the one unit in WebSocket4D that chooses by platform, so it is optional and in
-  /// no package: an application that passes its own IWsPlatform and IWsTlsFactory to
-  /// TWebSocketClient.Create does not need it.
+  /// This is the one unit in WebSocket4D that chooses by platform, and it is optional: an
+  /// application that passes its own IWsPlatform and IWsTlsFactory to
+  /// TWebSocketClient.Create does not need it. The WebSocket4D package contains it on
+  /// Windows only, because on Linux it needs TaurusTLS.
   TWsDefaults = record
   public
     class function Platform: IWsPlatform; static;
@@ -26,7 +27,7 @@ type
 implementation
 
 // The platform choice: a uses clause and one alias per role, never code in a method body
-// (see "Platform-specific code" in CONTRIBUTING.md).
+// (see "Platform-specific code" in coding-rules.md).
 uses
 {$IFDEF MSWINDOWS}
   WebSocket4D.Platform.Windows,

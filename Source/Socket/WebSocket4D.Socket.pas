@@ -40,7 +40,7 @@ type
     procedure Shutdown;
     /// The error code of the last failed call on this thread.
     function LastError: Integer;
-    /// Called on every thread before it reads or writes through a TLS session, which
+    /// Called on every thread before it reads from, writes to or closes a TLS session, which
     /// writes to the socket itself. On POSIX this blocks SIGPIPE for the thread.
     procedure PrepareThread;
   end;

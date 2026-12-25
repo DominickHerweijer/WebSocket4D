@@ -85,6 +85,11 @@ uses
   WebSocket4D.Tls.Indy.TestCertificate in 'Tls\Indy\WebSocket4D.Tls.Indy.TestCertificate.pas',
   WebSocket4D.Client.TlsServer.Test in 'Client\WebSocket4D.Client.TlsServer.Test.pas',
 {$ENDIF}
+{$IFDEF LINUX}
+  WebSocket4D.Socket.Linux.SigPipeCounter in 'Socket\WebSocket4D.Socket.Linux.SigPipeCounter.pas',
+  WebSocket4D.Tls.TaurusTLS.TestCertificate in 'Tls\TaurusTLS\WebSocket4D.Tls.TaurusTLS.TestCertificate.pas',
+  WebSocket4D.Client.TlsDisconnect.Linux.Test in 'Client\WebSocket4D.Client.TlsDisconnect.Linux.Test.pas',
+{$ENDIF}
   WebSocket4D.Client.TestServer in 'Client\WebSocket4D.Client.TestServer.pas',
   WebSocket4D.Client.TrickleServer in 'Client\WebSocket4D.Client.TrickleServer.pas',
   WebSocket4D.Client.Test in 'Client\WebSocket4D.Client.Test.pas';
