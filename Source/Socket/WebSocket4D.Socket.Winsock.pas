@@ -118,8 +118,8 @@ end;
 procedure TWsWinsockSocket.Shutdown;
 begin
   Winapi.Winsock2.shutdown(FHandle, SD_BOTH);
-  // shutdown leaves a send that waits for the peer blocked; cancelling the socket's pending
-  // I/O makes it return. Nothing pending is not an error.
+  // After shutdown, a blocking send or receive keeps waiting until the peer reacts; cancelling
+  // the socket's pending I/O makes it return. Nothing pending is not an error.
   CancelIoEx(THandle(FHandle), nil);
 end;
 

@@ -114,7 +114,11 @@ end;
 
 procedure TWsPlatformSocketTests.Setup;
 begin
-  FStopped := TEvent.Create(nil, True, False, '');
+  // The tests share one fixture instance, so each starts from a server that stays connected.
+  FGreeting     := '';
+  FClosesAtOnce := False;
+  FNeverReads   := False;
+  FStopped      := TEvent.Create(nil, True, False, '');
 end;
 
 procedure TWsPlatformSocketTests.ServeConnection(AContext: TIdContext);
@@ -257,6 +261,8 @@ end;
 
 procedure TWsPlatformSocketTests.Shutdown_FromOtherThread_WakesReceive;
 begin
+  // A peer that answers the shutdown by closing its side would wake the Receive by itself.
+  FNeverReads := True;
   ConnectSocket;
   const Socket = FSocket;
   const Woken = TEvent.Create(nil, True, False, '');
