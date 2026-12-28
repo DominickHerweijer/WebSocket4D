@@ -91,7 +91,9 @@ end;
 
 procedure TWsInflater.CheckResult(const ZResult: Integer);
 begin
-  const IsError = (ZResult < 0);
+  // Z_NEED_DICT is positive and inflate repeats it without consuming input: a stream that asks
+  // for a preset dictionary fails like any other stream that cannot be decoded.
+  const IsError = (ZResult <> Z_OK);
   if IsError then
     raise EWebSocketProtocolError.CreateFmt(TWsCloseCode.InvalidPayload, InflateFailedMessage, [ZResult]);
 end;

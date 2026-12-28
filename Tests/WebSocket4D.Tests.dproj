@@ -121,6 +121,7 @@
         <DCCReference Include="Tls\Indy\WebSocket4D.Tls.Indy.TestCertificate.pas"/>
         <DCCReference Include="Client\WebSocket4D.Client.TestServer.pas"/>
         <DCCReference Include="Client\WebSocket4D.Client.TrickleServer.pas"/>
+        <DCCReference Include="Client\WebSocket4D.Client.StalledServer.pas"/>
         <DCCReference Include="Client\WebSocket4D.Client.Test.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>

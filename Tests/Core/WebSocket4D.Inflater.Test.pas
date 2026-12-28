@@ -30,22 +30,33 @@ type
 
     [Test]
     procedure Inflate_AboveMaxLen_RaisesTooBig;
+
+    [Test]
+    procedure Inflate_ZlibStreamsBackToBack_RestoresBoth;
+
+    [Test]
+    procedure Inflate_ZlibHeaderWithPresetDictionary_RaisesInvalidPayload;
   end;
 
 implementation
 
 uses
+  System.ZLib,
   WebSocket4D.Types,
   WebSocket4D.Exceptions,
   WebSocket4D.Deflater;
 
 const
-  RawWindowBits = -15;
-  DeflateLevel  = 6;
-  SampleSize    = 10000;
-  SmallLimit    = 1000;
-  MaxGrowth     = 8;
-  BoundMessage  = 'Inflater must not allocate far past MaxLen';
+  RawWindowBits  = -15;
+  ZlibWindowBits = 15;
+  DeflateLevel   = 6;
+  SampleSize     = 10000;
+  SmallLimit     = 1000;
+  MaxGrowth      = 8;
+  BoundMessage   = 'Inflater must not allocate far past MaxLen';
+  StreamText     = 'one zlib stream';
+  // RFC 1950: CMF, FLG with FDICT set, the dictionary id, and one byte after it.
+  PresetDictionaryStream: array[0..6] of Byte = ($78, $20, $00, $00, $00, $00, $00);
 
 class function TWsInflaterTests.DeflateWithTail(const Input: TBytes): TBytes;
 begin
@@ -133,6 +144,47 @@ begin
     Assert.IsTrue(IsBounded, BoundMessage);
   finally
     Raised.Free;
+  end;
+end;
+
+procedure TWsInflaterTests.Inflate_ZlibStreamsBackToBack_RestoresBoth;
+begin
+  const Input = TEncoding.ASCII.GetBytes(StreamText);
+  var Compressed: TBytes;
+  ZCompress(Input, Compressed);
+  const TwoStreams = Compressed + Compressed;
+  const ZlibInflater = TWsInflater.Create(ZlibWindowBits);
+  try
+    var Output: TBytes;
+    var OutLen := 0;
+    ZlibInflater.Inflate(PByte(TwoStreams), Length(TwoStreams), Output, OutLen, MaxInt);
+
+    const Restored = TEncoding.ASCII.GetString(Output, 0, OutLen);
+    Assert.AreEqual(StreamText + StreamText, Restored);
+  finally
+    ZlibInflater.Free;
+  end;
+end;
+
+procedure TWsInflaterTests.Inflate_ZlibHeaderWithPresetDictionary_RaisesInvalidPayload;
+begin
+  const ZlibInflater = TWsInflater.Create(ZlibWindowBits);
+  var Raised: EWebSocketProtocolError := nil;
+  try
+    var Output: TBytes;
+    var OutLen := 0;
+    try
+      ZlibInflater.Inflate(@PresetDictionaryStream[0], Length(PresetDictionaryStream), Output, OutLen, MaxInt);
+    except
+      on E: EWebSocketProtocolError do
+        Raised := EWebSocketProtocolError(AcquireExceptionObject);
+    end;
+
+    Assert.IsNotNull(Raised);
+    Assert.AreEqual(Word(TWsCloseCode.InvalidPayload), Raised.CloseCode);
+  finally
+    Raised.Free;
+    ZlibInflater.Free;
   end;
 end;
 

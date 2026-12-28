@@ -146,7 +146,8 @@ used.
 
 One reader thread owns the socket's read side. Each message gets a slot in a lock-free
 single-producer/single-consumer ring; the slot keeps its buffer for reuse, so a steady stream
-allocates nothing.
+allocates nothing. Only a buffer larger than the slot's share of `MaxQueueBytes` is freed when
+its message is released.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"actorBkg": "#002151", "actorTextColor": "#ffffff", "actorBorder": "#65BA13", "actorLineColor": "#708096", "signalColor": "#65BA13", "signalTextColor": "#708096", "noteBkgColor": "#E3EBF5", "noteTextColor": "#0F1C2E", "noteBorderColor": "#1A4A86", "loopTextColor": "#708096", "labelBoxBkgColor": "#002151", "labelBoxBorderColor": "#65BA13", "labelTextColor": "#ffffff"}}}%%
@@ -175,14 +176,19 @@ sequenceDiagram
 Ping, Pong and Close frames do not go through the queue: the reader hands them to the client
 on the reader thread, which answers a Ping with a Pong right away.
 
-When the ring is full, the reader waits for a free slot instead of dropping a message, so TCP
-flow control slows the server down.
+When the ring is full, or the messages waiting in it add up to `MaxQueueBytes`, the reader waits
+for the consumer instead of dropping a message, so TCP flow control slows the server down.
 
 ## Sending
 
 `SendText`, `SendBinary` and `Ping` may be called from any thread. A lock serialises frames. For
 TLS, the transport takes a second, short lock around each `SSL_write`, never while waiting for
 the network, so a pending read never blocks a write.
+
+A write that the server does not take ends with `SendTimeout`: the transport shuts the connection
+down and the send raises. `Close` and the destructor send their Close frame under a watchdog that
+shuts the transport down after `CloseTimeout`, so they do not wait behind a send that holds the
+lock.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"actorBkg": "#002151", "actorTextColor": "#ffffff", "actorBorder": "#65BA13", "actorLineColor": "#708096", "signalColor": "#65BA13", "signalTextColor": "#708096", "noteBkgColor": "#E3EBF5", "noteTextColor": "#0F1C2E", "noteBorderColor": "#1A4A86"}}}%%

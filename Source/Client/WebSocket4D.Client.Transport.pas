@@ -8,6 +8,7 @@ uses
   Winapi.Winsock2,
   IdGlobal,
   IdTCPClient,
+  WebSocket4D.Deadline,
   WebSocket4D.Tls.Types,
   WebSocket4D.Tls.Session;
 
@@ -23,9 +24,13 @@ type
   /// while waiting for the network, so a reader never blocks a writer.
   /// Shutdown may also come from another thread during Connect: the TLS handshake
   /// starts only after the socket is published, so Shutdown can cut it off.
+  ///
+  /// A write that the peer does not take within SendTimeoutMs shuts the transport down and
+  /// raises EWebSocketTransportError: the frame is cut off halfway, so the stream cannot go on.
   TWsTransport = class
   private const
     SocketReceiveBuffer = 1024 * 1024;
+    WriteChunkSize      = 64 * 1024;
     WriteRetryWaitMs    = 50;
     MillisecondsPerSec  = 1000;
     MicrosecondsPerMs   = 1000;
@@ -36,12 +41,14 @@ type
     FSocket: TSocket;
     FSslLock: TCriticalSection;
     FIsShutdown: Boolean;
+    FSendTimeoutMs: Integer;
 
     class function IpVersionFor(const Host: string): TIdIPVersion; static;
     procedure DeferTls;
     procedure ConnectClient;
     procedure PublishSocket;
     procedure TuneSocket;
+    procedure SetSocketOption(const Level: Integer; const Name: Integer; const Value: Integer);
     procedure StartTls;
     procedure PrepareTlsIo;
     procedure SetNonBlocking(const IsNonBlocking: Boolean);
@@ -52,8 +59,13 @@ type
     procedure WritePlain(const Buffer: PByte; const Count: Integer);
     procedure WriteTls(const Buffer: PByte; const Count: Integer);
     function WriteTlsOnce(const Buffer: PByte; const Count: Integer): TWsTlsIo;
+    procedure WaitForTlsWrite(const Io: TWsTlsIo; const StallDeadline: TWsDeadline);
+    procedure FailStalledWrite;
     function WaitSocket(const IsForWrite: Boolean; const TimeoutMs: Integer): Boolean;
     procedure RaiseTlsError(const Io: TWsTlsIo; const Operation: string);
+
+  public const
+    DefaultSendTimeoutMs = 30000;
 
   public
     constructor Create;
@@ -68,14 +80,20 @@ type
                       const TlsSession: IWsTlsSession);
     function Read(const Buffer: PByte; const Count: Integer; const TimeoutMs: Integer): Integer;
     procedure Write(const Buffer: PByte; const Count: Integer);
-    /// Unblocks a Read pending on another thread.
+    /// Unblocks a Read or Write pending on another thread.
     procedure Shutdown;
     procedure Disconnect;
+
+    /// Set before Connect. Plain ws: the limit for each chunk of 64 KB. TLS: the limit for a
+    /// stretch in which the session accepts no bytes.
+    property SendTimeoutMs: Integer read FSendTimeoutMs write FSendTimeoutMs;
   end;
 
 implementation
 
 uses
+  System.Math,
+  Winapi.Windows,
   IdException,
   IdStack,
   IdSSL,
@@ -91,6 +109,7 @@ const
   SocketErrorMessage    = 'Socket %s failed with error %d';
   TlsErrorMessage       = 'TLS %s failed with SSL error %d';
   ConnectionLostMessage = 'Connection closed while writing';
+  WriteStalledMessage   = 'The peer accepted no data for %d ms while writing';
   OperationRead         = 'read';
   OperationWrite        = 'write';
   OperationSelect       = 'select';
@@ -104,8 +123,9 @@ const
 constructor TWsTransport.Create;
 begin
   inherited Create;
-  FSslLock := TCriticalSection.Create;
-  FSocket  := INVALID_SOCKET;
+  FSslLock       := TCriticalSection.Create;
+  FSocket        := INVALID_SOCKET;
+  FSendTimeoutMs := DefaultSendTimeoutMs;
 end;
 
 destructor TWsTransport.Destroy;
@@ -205,13 +225,18 @@ end;
 
 procedure TWsTransport.TuneSocket;
 begin
-  var NoDelay: Integer := 1;
-  const NoDelayResult = setsockopt(FSocket, IPPROTO_TCP, TCP_NODELAY, PAnsiChar(@NoDelay), SizeOf(NoDelay));
-  CheckSocketResult(NoDelayResult, OperationSetOption);
+  const NoDelay = 1;
+  SetSocketOption(IPPROTO_TCP, TCP_NODELAY, NoDelay);
+  SetSocketOption(SOL_SOCKET, SO_RCVBUF, SocketReceiveBuffer);
+  // Bounds each blocking send of the plain path; the non-blocking TLS path keeps its own deadline.
+  SetSocketOption(SOL_SOCKET, SO_SNDTIMEO, FSendTimeoutMs);
+end;
 
-  var ReceiveBuffer: Integer := SocketReceiveBuffer;
-  const BufferResult = setsockopt(FSocket, SOL_SOCKET, SO_RCVBUF, PAnsiChar(@ReceiveBuffer), SizeOf(ReceiveBuffer));
-  CheckSocketResult(BufferResult, OperationSetOption);
+procedure TWsTransport.SetSocketOption(const Level: Integer; const Name: Integer; const Value: Integer);
+begin
+  var OptionValue := Value;
+  const OptionResult = setsockopt(FSocket, Level, Name, PAnsiChar(@OptionValue), SizeOf(OptionValue));
+  CheckSocketResult(OptionResult, OperationSetOption);
 end;
 
 procedure TWsTransport.StartTls;
@@ -328,7 +353,14 @@ begin
   var Remaining := Count;
   while Remaining > 0 do
   begin
-    const Sent = send(FSocket, Position^, Remaining, 0);
+    // SO_SNDTIMEO covers one send call, so the payload goes out in chunks: a large message
+    // on a slow connection takes many calls, and only a chunk the peer does not take times out.
+    const Chunk = Min(Remaining, WriteChunkSize);
+    const Sent = send(FSocket, Position^, Chunk, 0);
+    const IsTimedOut = ((Sent = SOCKET_ERROR) and (WSAGetLastError = WSAETIMEDOUT));
+    if IsTimedOut then
+      FailStalledWrite;
+
     CheckSocketResult(Sent, OperationWrite);
     Inc(Position, Sent);
     Dec(Remaining, Sent);
@@ -339,25 +371,31 @@ procedure TWsTransport.WriteTls(const Buffer: PByte; const Count: Integer);
 begin
   var Position := Buffer;
   var Remaining := Count;
+  var IsStalled := False;
+  var StallDeadline: TWsDeadline;
   while Remaining > 0 do
   begin
     if FIsShutdown then
       raise EWebSocketTransportError.Create(ConnectionLostMessage);
 
     const Io = WriteTlsOnce(Position, Remaining);
-    case Io.Status of
-      TWsTlsStatus.Data:
-        begin
-          Inc(Position, Io.Bytes);
-          Dec(Remaining, Io.Bytes);
-        end;
-      TWsTlsStatus.WantWrite:
-        WaitSocket(True, WriteRetryWaitMs);
-      TWsTlsStatus.WantRead:
-        WaitSocket(False, WriteRetryWaitMs);
-    else
-      RaiseTlsError(Io, OperationWrite);
+    const HasWritten = (Io.Status = TWsTlsStatus.Data);
+    if HasWritten then
+    begin
+      Inc(Position, Io.Bytes);
+      Dec(Remaining, Io.Bytes);
+      IsStalled := False;
+      Continue;
     end;
+
+    // The deadline starts with the first wait and ends with the next bytes written, so it
+    // limits a stretch without progress, not the write as a whole.
+    if not IsStalled then
+    begin
+      StallDeadline := TWsDeadline.Start(FSendTimeoutMs);
+      IsStalled     := True;
+    end;
+    WaitForTlsWrite(Io, StallDeadline);
   end;
 end;
 
@@ -369,6 +407,24 @@ begin
   finally
     FSslLock.Leave;
   end;
+end;
+
+procedure TWsTransport.WaitForTlsWrite(const Io: TWsTlsIo; const StallDeadline: TWsDeadline);
+begin
+  const IsWaitingForSocket = (Io.Status in [TWsTlsStatus.WantWrite, TWsTlsStatus.WantRead]);
+  if not IsWaitingForSocket then
+    RaiseTlsError(Io, OperationWrite);
+  if StallDeadline.IsExpired then
+    FailStalledWrite;
+
+  const IsForWrite = (Io.Status = TWsTlsStatus.WantWrite);
+  WaitSocket(IsForWrite, WriteRetryWaitMs);
+end;
+
+procedure TWsTransport.FailStalledWrite;
+begin
+  Shutdown;
+  raise EWebSocketTransportError.CreateFmt(WriteStalledMessage, [FSendTimeoutMs]);
 end;
 
 function TWsTransport.WaitSocket(const IsForWrite: Boolean; const TimeoutMs: Integer): Boolean;
@@ -420,6 +476,9 @@ begin
   if HasSocket then
   begin
     Winapi.Winsock2.shutdown(FSocket, SD_BOTH);
+    // shutdown leaves a send that waits for the peer blocked; cancelling the socket's pending
+    // I/O makes it return. Nothing pending is not an error.
+    CancelIoEx(THandle(FSocket), nil);
   end;
 end;
 
