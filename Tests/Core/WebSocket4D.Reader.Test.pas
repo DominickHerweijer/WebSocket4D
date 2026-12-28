@@ -108,10 +108,11 @@ const
   DeflateLevel     = 6;
   ZlibSlack        = 128;
   AfterCloseText   = 'late';
+  QueueMaxBytes    = 1024 * 1024;
 
 procedure TWsFrameReaderTests.Setup;
 begin
-  FQueue  := TWsSpscQueue.Create(FrameCount * 2);
+  FQueue  := TWsSpscQueue.Create(FrameCount * 2, QueueMaxBytes);
   FReader := TWsFrameReader.Create(FQueue);
   FReader.OnControl := RecordControl;
   FControlOpcodes := [];

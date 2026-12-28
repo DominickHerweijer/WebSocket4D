@@ -65,6 +65,7 @@ uses
   WebSocket4D.Tls.Indy.TestCertificate in 'Tls\Indy\WebSocket4D.Tls.Indy.TestCertificate.pas',
   WebSocket4D.Client.TestServer in 'Client\WebSocket4D.Client.TestServer.pas',
   WebSocket4D.Client.TrickleServer in 'Client\WebSocket4D.Client.TrickleServer.pas',
+  WebSocket4D.Client.StalledServer in 'Client\WebSocket4D.Client.StalledServer.pas',
   WebSocket4D.Client.Test in 'Client\WebSocket4D.Client.Test.pas';
 
 begin
