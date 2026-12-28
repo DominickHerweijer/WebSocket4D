@@ -26,14 +26,17 @@ type
     function SetNoDelay: Integer;
     function SetReceiveBufferSize(const Size: Integer): Integer;
     function SetNonBlocking: Integer;
+    function SetSendTimeout(const TimeoutMs: Integer): Integer;
     procedure Shutdown;
     function LastError: Integer;
+    function HasSendTimedOut: Boolean;
     procedure PrepareThread;
   end;
 
 implementation
 
 uses
+  Winapi.Windows,
   WebSocket4D.Types;
 
 { TWsWinsockSocket }
@@ -106,14 +109,28 @@ begin
   Result := ioctlsocket(FHandle, Integer(FIONBIO), Mode);
 end;
 
+function TWsWinsockSocket.SetSendTimeout(const TimeoutMs: Integer): Integer;
+begin
+  var Timeout := TimeoutMs;
+  Result := setsockopt(FHandle, SOL_SOCKET, SO_SNDTIMEO, PAnsiChar(@Timeout), SizeOf(Timeout));
+end;
+
 procedure TWsWinsockSocket.Shutdown;
 begin
   Winapi.Winsock2.shutdown(FHandle, SD_BOTH);
+  // shutdown leaves a send that waits for the peer blocked; cancelling the socket's pending
+  // I/O makes it return. Nothing pending is not an error.
+  CancelIoEx(THandle(FHandle), nil);
 end;
 
 function TWsWinsockSocket.LastError: Integer;
 begin
   Result := WSAGetLastError;
+end;
+
+function TWsWinsockSocket.HasSendTimedOut: Boolean;
+begin
+  Result := (WSAGetLastError = WSAETIMEDOUT);
 end;
 
 procedure TWsWinsockSocket.PrepareThread;

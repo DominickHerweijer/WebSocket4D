@@ -36,10 +36,14 @@ type
     function SetNoDelay: Integer;
     function SetReceiveBufferSize(const Size: Integer): Integer;
     function SetNonBlocking: Integer;
-    /// Shuts down both directions, which wakes a Receive or Wait on another thread.
+    /// Limits how long one Send on a blocking socket waits for the peer to take data.
+    function SetSendTimeout(const TimeoutMs: Integer): Integer;
+    /// Shuts down both directions, which wakes a Receive, Send or Wait on another thread.
     procedure Shutdown;
     /// The error code of the last failed call on this thread.
     function LastError: Integer;
+    /// Whether the last failed Send on this thread ran into the limit of SetSendTimeout.
+    function HasSendTimedOut: Boolean;
     /// Called on every thread before it reads from, writes to or closes a TLS session, which
     /// writes to the socket itself. On POSIX this blocks SIGPIPE for the thread.
     procedure PrepareThread;

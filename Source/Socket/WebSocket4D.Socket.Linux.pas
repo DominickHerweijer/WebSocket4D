@@ -24,8 +24,10 @@ type
     function SetNoDelay: Integer;
     function SetReceiveBufferSize(const Size: Integer): Integer;
     function SetNonBlocking: Integer;
+    function SetSendTimeout(const TimeoutMs: Integer): Integer;
     procedure Shutdown;
     function LastError: Integer;
+    function HasSendTimedOut: Boolean;
     procedure PrepareThread;
   end;
 
@@ -39,6 +41,7 @@ uses
   Posix.NetinetTCP,
   Posix.Signal,
   Posix.SysSocket,
+  Posix.SysTime,
   WebSocket4D.Types,
   WebSocket4D.Deadline;
 
@@ -51,9 +54,11 @@ type
   end;
 
 const
-  PollIn  = $0001;
-  PollOut = $0004;
-  NoFlags = 0;
+  PollIn             = $0001;
+  PollOut            = $0004;
+  NoFlags            = 0;
+  MillisecondsPerSec = 1000;
+  MicrosecondsPerMs  = 1000;
   {$WARN SYMBOL_PLATFORM OFF}
   SendFlags = MSG_NOSIGNAL;
   {$WARN SYMBOL_PLATFORM ON}
@@ -141,6 +146,14 @@ begin
   Result := fcntl(FHandle, F_SETFL, Flags or O_NONBLOCK);
 end;
 
+function TWsLinuxSocket.SetSendTimeout(const TimeoutMs: Integer): Integer;
+begin
+  var Timeout: timeval;
+  Timeout.tv_sec  := TimeoutMs div MillisecondsPerSec;
+  Timeout.tv_usec := (TimeoutMs mod MillisecondsPerSec) * MicrosecondsPerMs;
+  Result := setsockopt(FHandle, SOL_SOCKET, SO_SNDTIMEO, Timeout, SizeOf(Timeout));
+end;
+
 procedure TWsLinuxSocket.Shutdown;
 begin
   Posix.SysSocket.shutdown(FHandle, SHUT_RDWR);
@@ -149,6 +162,12 @@ end;
 function TWsLinuxSocket.LastError: Integer;
 begin
   Result := errno;
+end;
+
+function TWsLinuxSocket.HasSendTimedOut: Boolean;
+begin
+  // A blocking send that sent nothing within the SO_SNDTIMEO limit fails with EAGAIN.
+  Result := (errno = EAGAIN);
 end;
 
 procedure TWsLinuxSocket.PrepareThread;

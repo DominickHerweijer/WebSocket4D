@@ -95,6 +95,8 @@ classDiagram
     +Receive(Buffer, Count) Integer
     +Send(Buffer, Count) Integer
     +Wait(Direction, TimeoutMs) Integer
+    +SetSendTimeout(TimeoutMs) Integer
+    +HasSendTimedOut() Boolean
     +Shutdown()
     +PrepareThread()
   }
@@ -152,6 +154,13 @@ process by default: plain sends pass `MSG_NOSIGNAL`, and because OpenSSL writes 
 itself, the transport calls `PrepareThread` before every TLS read or write and before it closes a
 TLS connection, which blocks `SIGPIPE` for the calling thread. On Windows, `PrepareThread` does
 nothing.
+
+The send timeout and `Shutdown` differ in the same way. Winsock takes the timeout as a number of
+milliseconds and reports `WSAETIMEDOUT`; Linux takes a `timeval` and reports `EAGAIN`, which
+`HasSendTimedOut` hides from the caller. A Linux send that the timeout cuts short returns the
+bytes the peer did take, so only a send of which the peer took nothing fails. On Linux, `shutdown`
+also ends a send that waits for the peer; on Windows it does not, so the Winsock socket cancels
+the socket's pending I/O as well.
 
 ## Connecting
 
