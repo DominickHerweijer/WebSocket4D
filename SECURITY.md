@@ -34,11 +34,17 @@ WebSocket4D treats everything it receives from the server as untrusted:
 - Messages larger than `MaxMessageSize` close the connection with 1009. Decompressed output
   (permessage-deflate, zlib-stream, zstd-stream) counts against the same limit while it is being
   produced, so a small compressed message cannot expand without bound.
+- Messages that wait in the queue count against `MaxQueueBytes`. At the limit the reader stops
+  reading until the application releases a message, and a slot gives up a buffer larger than its
+  share when its message is released, so the memory of one connection stays bounded however
+  fast the server sends.
 - A zstd-stream frame may declare a window of at most 2^`MaxZstdWindowLog` bytes (8 MB by
   default); a larger one closes the connection with 1009 before libzstd allocates it.
 - The opening handshake (TCP connect, TLS handshake and upgrade response) must finish within
   `HandshakeTimeout`, so a server that answers byte by byte cannot hold `Connect` open. The host
   name lookup is the exception: it is bounded only by the operating system's resolver timeout.
+- A send that the server does not take ends with `SendTimeout`, and `Close` and `Free` do not
+  wait behind such a send for longer than `CloseTimeout`.
 - Text messages are validated as UTF-8 when `ValidateUtf8` is on (the default); close reasons
   are always validated.
 - Mask keys come from the operating system's random source.
@@ -60,8 +66,9 @@ WebSocket4D treats everything it receives from the server as untrusted:
   that other users can write to.
 - **`VerifyPeer := False`** turns off the certificate and host name checks. Use it only for local
   testing.
-- **Limits.** Choose `MaxMessageSize` and `QueueCapacity` for the messages you expect; the
-  defaults (64 MB, 4096 slots) favour throughput over memory.
+- **Limits.** Choose `MaxMessageSize`, `MaxQueueBytes` and `QueueCapacity` for the messages you
+  expect; the defaults (64 MB, 256 MB, 4096 slots) favour throughput over memory. In the worst
+  case one connection holds about three times `MaxQueueBytes` plus twice `MaxMessageSize`.
 - **Callbacks.** `OnReaderMessage`, `OnPong` and, in poll mode, `OnClose` run on the reader
   thread. Message payloads point into a queue slot and are valid only until `Release` or until
   the handler returns.

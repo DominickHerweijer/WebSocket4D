@@ -11,7 +11,8 @@ uses
 
 type
   /// Answers the opening handshake and echoes frames. CreateSecure serves it over TLS with the
-  /// given certificate and key files, or with a TLS handler the server then owns.
+  /// given certificate and key files, or with a TLS handler the server then owns. A descendant
+  /// overrides ServeFrames to do something else than echo once the connection is open.
   TWsTestServer = class
   private
     FServer: TIdTCPServer;
@@ -26,6 +27,9 @@ type
     procedure AcceptHandshake(const IO: TIdIOHandler);
     function EchoFrame(const IO: TIdIOHandler): Boolean;
 
+  protected
+    procedure ServeFrames(const IO: TIdIOHandler); virtual;
+
   public
     constructor Create;
     constructor CreateSecure(const CertFile: string; const KeyFile: string); overload;
@@ -33,6 +37,8 @@ type
     destructor Destroy; override;
 
     function Url: string;
+    /// Closes every connection; a client blocked on this server fails instead of waiting.
+    procedure Stop; virtual;
   end;
 
 implementation
@@ -110,7 +116,7 @@ end;
 
 destructor TWsTestServer.Destroy;
 begin
-  FServer.Active := False;
+  Stop;
   FServer.Free;
   inherited;
 end;
@@ -140,6 +146,11 @@ begin
   Result := Format(UrlFormat, [FScheme, LocalHost, FPort]);
 end;
 
+procedure TWsTestServer.Stop;
+begin
+  FServer.Active := False;
+end;
+
 procedure TWsTestServer.StartTls(Context: TIdContext);
 begin
   const Connection = Context.Connection;
@@ -151,12 +162,17 @@ procedure TWsTestServer.HandleExecute(Context: TIdContext);
 begin
   const IO = Context.Connection.IOHandler;
   AcceptHandshake(IO);
+  ServeFrames(IO);
+  Context.Connection.Disconnect;
+end;
+
+procedure TWsTestServer.ServeFrames(const IO: TIdIOHandler);
+begin
   var IsOpen := True;
   while IsOpen do
   begin
     IsOpen := EchoFrame(IO);
   end;
-  Context.Connection.Disconnect;
 end;
 
 procedure TWsTestServer.AcceptHandshake(const IO: TIdIOHandler);

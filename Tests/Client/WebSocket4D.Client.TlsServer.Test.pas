@@ -24,6 +24,12 @@ type
 
     [Test]
     procedure Connect_WatchdogFiresAfterUpgradeRead_RaisesHandshakeTimeout;
+
+    [Test]
+    procedure SendBinary_ServerStopsReading_RaisesAfterSendTimeout;
+
+    [Test]
+    procedure Destroy_ServerStopsReading_ReturnsWithinCloseTimeout;
   end;
 
 implementation
@@ -35,7 +41,9 @@ uses
   WebSocket4D.Tls.DelayedFactory,
   WebSocket4D.Tls.Indy.TestCertificate,
   WebSocket4D.Defaults,
-  WebSocket4D.Client.TestServer;
+  WebSocket4D.Client.TestServer,
+  WebSocket4D.Client.StalledServer,
+  WebSocket4D.Client.StallScenario;
 
 const
   EchoText      = 'echo';
@@ -110,6 +118,30 @@ begin
     Assert.AreEqual<TWsState>(TWsState.Closed, Client.State);
   finally
     Client.Free;
+    Server.Free;
+    Certificate.Free;
+  end;
+end;
+
+procedure TWsClientTlsServerTests.SendBinary_ServerStopsReading_RaisesAfterSendTimeout;
+begin
+  const Certificate = TWsIndyTestCertificate.Create;
+  const Server = TWsStalledServer.CreateSecure(Certificate.CertFile, Certificate.KeyFile);
+  try
+    TWsStallScenario.AssertSendRaisesAfterSendTimeout(Server);
+  finally
+    Server.Free;
+    Certificate.Free;
+  end;
+end;
+
+procedure TWsClientTlsServerTests.Destroy_ServerStopsReading_ReturnsWithinCloseTimeout;
+begin
+  const Certificate = TWsIndyTestCertificate.Create;
+  const Server = TWsStalledServer.CreateSecure(Certificate.CertFile, Certificate.KeyFile);
+  try
+    TWsStallScenario.AssertDestroyReturnsWithinCloseTimeout(Server);
+  finally
     Server.Free;
     Certificate.Free;
   end;

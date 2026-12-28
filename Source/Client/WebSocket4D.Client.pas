@@ -41,6 +41,7 @@ type
   TWebSocketClient = class
   private const
     DefaultQueueCapacity    = 4096;
+    DefaultMaxQueueBytes    = 256 * 1024 * 1024;
     DefaultReceiveBuffer    = 256 * 1024;
     DefaultMaxMessageSize   = 64 * 1024 * 1024;
     DefaultConnectTimeout   = 10000;
@@ -63,7 +64,9 @@ type
     FConnectTimeout: Integer;
     FHandshakeTimeout: Integer;
     FCloseTimeout: Integer;
+    FSendTimeout: Integer;
     FQueueCapacity: Integer;
+    FMaxQueueBytes: Int64;
     FReceiveBufferSize: Integer;
     FMaxMessageSize: Integer;
     FValidateUtf8: Boolean;
@@ -106,11 +109,13 @@ type
     procedure GuardPlatform(const Platform: IWsPlatform);
     procedure GuardOptions;
     procedure GuardSizes;
-    procedure GuardHandshakeTimeout;
+    procedure GuardTimeouts;
     procedure GuardZstdWindowLog;
     procedure GuardDispatchHandler;
     procedure GuardNotConnected;
     procedure SendGoingAway;
+    procedure SendCloseWithinTimeout(const Code: Word; const Reason: string);
+    function CreateCloseWatchdog: TWsWatchdog;
     procedure ResetCloseState;
     procedure OpenConnection(const Url: TWsUrl);
     function TryOpenWithin(const Url: TWsUrl; const Deadline: TWsDeadline; const Watchdog: TWsWatchdog): Boolean;
@@ -181,8 +186,16 @@ type
     /// Deadline for the whole opening handshake: TCP connect, TLS handshake and the upgrade
     /// response together. Connect raises EWebSocketHandshakeError when it passes.
     property HandshakeTimeout: Integer read FHandshakeTimeout write FHandshakeTimeout;
+    /// How long Close and Destroy wait for their Close frame to go out, and how long Close
+    /// then waits for the server's Close frame.
     property CloseTimeout: Integer read FCloseTimeout write FCloseTimeout;
+    /// Limit for a send the server does not take: the send raises EWebSocketTransportError
+    /// and the connection ends.
+    property SendTimeout: Integer read FSendTimeout write FSendTimeout;
     property QueueCapacity: Integer read FQueueCapacity write FQueueCapacity;
+    /// Payload bytes the queue holds before the reader waits for the consumer. One message
+    /// always fits, so the queue can hold MaxQueueBytes plus one message of MaxMessageSize.
+    property MaxQueueBytes: Int64 read FMaxQueueBytes write FMaxQueueBytes;
     property ReceiveBufferSize: Integer read FReceiveBufferSize write FReceiveBufferSize;
     property MaxMessageSize: Integer read FMaxMessageSize write FMaxMessageSize;
     property ValidateUtf8: Boolean read FValidateUtf8 write FValidateUtf8;
@@ -232,7 +245,7 @@ const
   AlreadyConnectedMessage    = 'WebSocket is already connected';
   NotOpenMessage             = 'WebSocket is not open';
   HandshakeTimeoutMessage    = 'Handshake did not complete within %d ms';
-  InvalidTimeoutMessage      = 'HandshakeTimeout must be greater than zero';
+  InvalidTimeoutMessage      = 'HandshakeTimeout and SendTimeout must be greater than zero';
   InvalidWindowLogMessage    = 'MaxZstdWindowLog must be between %d and %d';
   HandshakeClosedMessage     = 'Connection closed during handshake';
   OwnThreadMessage           = 'Disconnect cannot be called from the reader or dispatch thread';
@@ -240,7 +253,7 @@ const
   NoUrlMessage               = 'No URL set';
   NoTlsFactoryMessage        = 'A TLS factory is required';
   NoPlatformMessage          = 'A platform is required';
-  InvalidSizesMessage        = 'MaxMessageSize, ReceiveBufferSize and QueueCapacity must be greater than zero';
+  InvalidSizesMessage        = 'MaxMessageSize, ReceiveBufferSize, QueueCapacity and MaxQueueBytes must be greater than zero';
   InvalidCloseCodeMessage    = 'Close code %d may not be sent (RFC 6455 7.4)';
   PingTooLongMessage         = 'Ping payload exceeds %d bytes';
   ConnectionLostMessage      = 'Connection lost';
@@ -268,7 +281,9 @@ begin
   FConnectTimeout    := DefaultConnectTimeout;
   FHandshakeTimeout  := DefaultHandshakeTimeout;
   FCloseTimeout      := DefaultCloseTimeout;
+  FSendTimeout       := TWsTransport.DefaultSendTimeoutMs;
   FQueueCapacity     := DefaultQueueCapacity;
+  FMaxQueueBytes     := DefaultMaxQueueBytes;
   FReceiveBufferSize := DefaultReceiveBuffer;
   FMaxMessageSize    := DefaultMaxMessageSize;
   FMaxZstdWindowLog  := TWsZstdWindowLog.DefaultLimit;
@@ -310,32 +325,53 @@ begin
   if not CanSendClose then
     Exit;
 
+  SendCloseWithinTimeout(TWsCloseCode.GoingAway, '');
+end;
+
+procedure TWebSocketClient.SendCloseWithinTimeout(const Code: Word; const Reason: string);
+begin
+  // A send that the server does not take keeps the send lock, and the Close frame waits behind
+  // it. The watchdog ends the connection instead, which fails both sends.
+  const Watchdog = CreateCloseWatchdog;
   try
-    SendCloseFrame(TWsCloseCode.GoingAway, '');
-  except
-    on E: EWebSocketError do
-      ReportError(E);
+    try
+      SendCloseFrame(Code, Reason);
+    except
+      on E: EWebSocketError do
+        ReportError(E);
+    end;
+  finally
+    Watchdog.Free;
   end;
+end;
+
+function TWebSocketClient.CreateCloseWatchdog: TWsWatchdog;
+begin
+  const HasDeadline = (FCloseTimeout > 0);
+  if not HasDeadline then
+    Exit(nil);
+
+  Result := TWsWatchdog.Create(FCloseTimeout, FTransport.Shutdown);
 end;
 
 procedure TWebSocketClient.GuardOptions;
 begin
   GuardSizes;
-  GuardHandshakeTimeout;
+  GuardTimeouts;
   GuardZstdWindowLog;
 end;
 
 procedure TWebSocketClient.GuardSizes;
 begin
-  const HasPositiveSizes = ((FMaxMessageSize > 0) and (FReceiveBufferSize > 0) and (FQueueCapacity > 0));
+  const HasPositiveSizes = ((FMaxMessageSize > 0) and (FReceiveBufferSize > 0) and (FQueueCapacity > 0) and (FMaxQueueBytes > 0));
   if not HasPositiveSizes then
     raise EWebSocketError.Create(InvalidSizesMessage);
 end;
 
-procedure TWebSocketClient.GuardHandshakeTimeout;
+procedure TWebSocketClient.GuardTimeouts;
 begin
-  const HasPositiveTimeout = (FHandshakeTimeout > 0);
-  if not HasPositiveTimeout then
+  const HasPositiveTimeouts = ((FHandshakeTimeout > 0) and (FSendTimeout > 0));
+  if not HasPositiveTimeouts then
     raise EWebSocketError.Create(InvalidTimeoutMessage);
 end;
 
@@ -468,6 +504,7 @@ procedure TWebSocketClient.OpenConnection(const Url: TWsUrl);
 begin
   const Deadline = TWsDeadline.Start(FHandshakeTimeout);
   FTransport := TWsTransport.Create(FPlatform);
+  FTransport.SendTimeoutMs := FSendTimeout;
   // The watchdog cuts off what no read timeout covers, such as a TLS handshake that trickles in:
   // Shutdown makes the blocked call fail, and the expired deadline turns that into a timeout.
   const Watchdog = TWsWatchdog.Create(FHandshakeTimeout, FTransport.Shutdown);
@@ -583,7 +620,7 @@ begin
   CreateDeflater;
   if not Assigned(FQueue) then
   begin
-    FQueue  := TWsSpscQueue.Create(FQueueCapacity);
+    FQueue  := TWsSpscQueue.Create(FQueueCapacity, FMaxQueueBytes);
     FReader := TWsFrameReader.Create(FQueue);
     FReader.OnControl := HandleControlFrame;
   end;
@@ -742,12 +779,7 @@ begin
   if FIsCloseSent then
     Exit;
 
-  try
-    SendCloseFrame(Code, Reason);
-  except
-    on E: EWebSocketError do
-      ReportError(E);
-  end;
+  SendCloseWithinTimeout(Code, Reason);
 end;
 
 procedure TWebSocketClient.FinishReader;
@@ -811,12 +843,7 @@ begin
 
   FState     := TWsState.Closing;
   FCloseCode := Code;
-  try
-    SendCloseFrame(Code, Reason);
-  except
-    on E: EWebSocketError do
-      ReportError(E);
-  end;
+  SendCloseWithinTimeout(Code, Reason);
 
   if IsOnOwnThread then
     Exit;

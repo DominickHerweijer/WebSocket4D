@@ -9,8 +9,7 @@ uses
 type
   TWsSlot = record
   private const
-    MinCapacity    = 256;
-    ShrinkCapacity = 4 * 1024 * 1024;
+    MinCapacity = 256;
 
   public
     Opcode: TWsOpcode;
@@ -18,6 +17,8 @@ type
     Buffer: TBytes;
 
     procedure Reset; inline;
+    /// Frees a buffer larger than RetainedCapacity; a smaller one stays for the next message.
+    procedure Trim(const RetainedCapacity: Integer); inline;
     procedure Append(const Source: PByte; const Count: Integer);
     procedure EnsureCapacity(const Needed: Integer);
   end;
@@ -26,17 +27,22 @@ type
 
   TWsCacheLinePad = array[0..63] of Byte;
 
-  /// Consumer-owned (Head, TailCache, ConsumerWaiting) and producer-owned (Tail,
-  /// HeadCache) indices sit on separate 64-byte cache lines so the two threads
-  /// never invalidate each other's line on the hot path (no false sharing).
+  /// Consumer-owned (Head, TailCache, ConsumerWaiting, ReleasedBytes) and producer-owned
+  /// (Tail, HeadCache, PublishedBytes, ReleasedBytesCache) indices sit on separate 64-byte
+  /// cache lines so the two threads never invalidate each other's line on the hot path (no
+  /// false sharing). PublishedBytes and ReleasedBytes count payload bytes and only ever grow;
+  /// they wrap around like the indices, and their difference is the payload waiting in the queue.
   TWsQueueIndices = record
     LeadPadding: TWsCacheLinePad;
     Head: NativeUInt;
     TailCache: NativeUInt;
     ConsumerWaiting: Integer;
+    ReleasedBytes: NativeUInt;
     HeadPadding: TWsCacheLinePad;
     Tail: NativeUInt;
     HeadCache: NativeUInt;
+    PublishedBytes: NativeUInt;
+    ReleasedBytesCache: NativeUInt;
     TailPadding: TWsCacheLinePad;
   end;
 
@@ -50,7 +56,11 @@ uses
 procedure TWsSlot.Reset;
 begin
   Len := 0;
-  const IsOversized = (Length(Buffer) > ShrinkCapacity);
+end;
+
+procedure TWsSlot.Trim(const RetainedCapacity: Integer);
+begin
+  const IsOversized = (Length(Buffer) > RetainedCapacity);
   if IsOversized then
   begin
     Buffer := nil;

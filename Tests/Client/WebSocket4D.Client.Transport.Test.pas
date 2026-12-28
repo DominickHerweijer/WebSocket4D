@@ -3,6 +3,7 @@ unit WebSocket4D.Client.Transport.Test;
 interface
 
 uses
+  System.SysUtils,
   DUnitX.TestFramework,
   IdContext,
   WebSocket4D.Client.Transport;
@@ -13,7 +14,12 @@ type
   private
     FTransport: TWsTransport;
 
+    FReceivedCount: Integer;
+    FReceivedSum: Cardinal;
+
     procedure IdleUntilDisconnected(AContext: TIdContext);
+    procedure ReceiveAfterPause(AContext: TIdContext);
+    class function ByteSum(const Bytes: TBytes): Cardinal; static;
 
   public
     [Setup]
@@ -36,11 +42,16 @@ type
 
     [Test]
     procedure Connect_InjectedSocketFactory_WrapsConnection;
+
+    [Test]
+    procedure Write_SlowReaderWithinSendTimeout_DeliversAll;
   end;
 
 implementation
 
 uses
+  System.Classes,
+  System.Diagnostics,
   IdException,
   IdGlobal,
   IdTCPServer,
@@ -62,6 +73,12 @@ const
   InnerMessage = 'The original Indy exception must stay reachable as InnerException';
   NoDelayMs    = 0;
   NoSslHandler = 'The TLS session must install a TIdSSLIOHandlerSocketBase on the client';
+  PayloadSize  = 16 * 1024 * 1024;
+  ReadPauseMs  = 300;
+  ReadSliceLen = 256 * 1024;
+  ReadSliceMs  = 20;
+  SendLimitMs  = 1000;
+  PollMs       = 10;
 
 procedure TWsTransportTests.Setup;
 begin
@@ -163,6 +180,68 @@ begin
     end,
     EWebSocketError,
     NoSslHandler);
+end;
+
+class function TWsTransportTests.ByteSum(const Bytes: TBytes): Cardinal;
+begin
+  Result := 0;
+  for var Value in Bytes do
+  begin
+    Inc(Result, Value);
+  end;
+end;
+
+procedure TWsTransportTests.ReceiveAfterPause(AContext: TIdContext);
+begin
+  const IO = AContext.Connection.IOHandler;
+  TThread.Sleep(ReadPauseMs);
+  while FReceivedCount < PayloadSize do
+  begin
+    var Slice: TIdBytes;
+    IO.ReadBytes(Slice, ReadSliceLen, False);
+    const SliceSum = ByteSum(TBytes(Slice));
+    Inc(FReceivedSum, SliceSum);
+    AtomicIncrement(FReceivedCount, Length(Slice));
+    TThread.Sleep(ReadSliceMs);
+  end;
+  AContext.Connection.Disconnect;
+end;
+
+procedure TWsTransportTests.Write_SlowReaderWithinSendTimeout_DeliversAll;
+begin
+  // The reader needs longer than SendTimeoutMs for the whole payload, but never leaves a chunk
+  // waiting that long.
+  FReceivedCount := 0;
+  FReceivedSum   := 0;
+  var Payload: TBytes;
+  SetLength(Payload, PayloadSize);
+  for var Offset := 0 to High(Payload) do
+  begin
+    Payload[Offset] := Byte(Offset * 7);
+  end;
+  const Server = TIdTCPServer.Create(nil);
+  try
+    const Binding = Server.Bindings.Add;
+    Binding.IP       := LocalHost;
+    Binding.Port     := AnyPort;
+    Server.OnExecute := ReceiveAfterPause;
+    Server.Active    := True;
+    FTransport.SendTimeoutMs := SendLimitMs;
+    FTransport.Connect(LocalHost, Binding.Port, TimeoutMs, nil);
+
+    FTransport.Write(PByte(Payload), Length(Payload));
+    const Stopwatch = TStopwatch.StartNew;
+    while (FReceivedCount < PayloadSize) and (Stopwatch.ElapsedMilliseconds < TimeoutMs) do
+    begin
+      TThread.Sleep(PollMs);
+    end;
+
+    const PayloadSum = ByteSum(Payload);
+    Assert.AreEqual(PayloadSize, FReceivedCount);
+    Assert.AreEqual(PayloadSum, FReceivedSum);
+  finally
+    Server.Free;
+  end;
 end;
 
 end.

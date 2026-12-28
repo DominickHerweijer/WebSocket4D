@@ -33,7 +33,13 @@ type
     procedure Connect_MaxMessageSizeZero_RaisesGuard;
 
     [Test]
+    procedure Connect_MaxQueueBytesZero_RaisesGuard;
+
+    [Test]
     procedure Connect_HandshakeTimeoutZero_RaisesGuard;
+
+    [Test]
+    procedure Connect_SendTimeoutZero_RaisesGuard;
 
     [Test]
     [TestCase('BelowZstdMinimum', '9')]
@@ -92,11 +98,24 @@ type
 
     [Test]
     procedure OnReaderMessage_AssignedAfterDisconnect_IsAccepted;
+
+    [Test]
+    procedure SendBinary_ServerStopsReading_RaisesAfterSendTimeout;
+
+    [Test]
+    procedure Destroy_ServerStopsReading_ReturnsWithinCloseTimeout;
+
+    [Test]
+    procedure Close_ServerStopsReading_ReturnsWithinCloseTimeout;
+
+    [Test]
+    procedure Close_SendWaitsForServer_EndsSendWithinCloseTimeout;
   end;
 
 implementation
 
 uses
+  System.Classes,
   System.SyncObjs,
   System.Diagnostics,
   WebSocket4D.Exceptions,
@@ -107,7 +126,9 @@ uses
   WebSocket4D.Platform,
   WebSocket4D.Defaults,
   WebSocket4D.Client.TestServer,
-  WebSocket4D.Client.TrickleServer;
+  WebSocket4D.Client.TrickleServer,
+  WebSocket4D.Client.StalledServer,
+  WebSocket4D.Client.StallScenario;
 
 const
   GuardMessage   = 'Create must refuse a nil TLS factory';
@@ -141,6 +162,11 @@ const
   SlowCreateMs   = 200;
   NoDelayMs      = 0;
   AttachedText   = 'No connection may be attempted once the handshake deadline has passed';
+  SendGuard      = 'Connect must refuse a SendTimeout of zero before touching the network';
+  StallMs        = 1000;
+  CloseWithinMs  = 2 * TWsStallScenario.ShortTimeoutMs + SlackMs;
+  StillClosing   = 'The client must not wait behind a send the server does not take for longer than CloseTimeout';
+  SendNotEnded   = 'Close must end a send that waits for the server';
 
 { TWsClientTests }
 
@@ -257,6 +283,42 @@ begin
       end,
       EWebSocketError,
       SizeMessage);
+  finally
+    Client.Free;
+  end;
+end;
+
+procedure TWsClientTests.Connect_MaxQueueBytesZero_RaisesGuard;
+begin
+  const Client = TWsDefaults.CreateClient;
+  try
+    Client.MaxQueueBytes := 0;
+
+    Assert.WillRaise(
+      procedure
+      begin
+        Client.Connect(RefusedUrl);
+      end,
+      EWebSocketError,
+      SizeMessage);
+  finally
+    Client.Free;
+  end;
+end;
+
+procedure TWsClientTests.Connect_SendTimeoutZero_RaisesGuard;
+begin
+  const Client = TWsDefaults.CreateClient;
+  try
+    Client.SendTimeout := 0;
+
+    Assert.WillRaise(
+      procedure
+      begin
+        Client.Connect(RefusedUrl);
+      end,
+      EWebSocketError,
+      SendGuard);
   finally
     Client.Free;
   end;
@@ -582,6 +644,88 @@ begin
         Client.OnReaderMessage := IgnoreMessage();
       end);
   finally
+    Client.Free;
+    Server.Free;
+  end;
+end;
+
+procedure TWsClientTests.SendBinary_ServerStopsReading_RaisesAfterSendTimeout;
+begin
+  const Server = TWsStalledServer.Create;
+  try
+    TWsStallScenario.AssertSendRaisesAfterSendTimeout(Server);
+  finally
+    Server.Free;
+  end;
+end;
+
+procedure TWsClientTests.Destroy_ServerStopsReading_ReturnsWithinCloseTimeout;
+begin
+  const Server = TWsStalledServer.Create;
+  try
+    TWsStallScenario.AssertDestroyReturnsWithinCloseTimeout(Server);
+  finally
+    Server.Free;
+  end;
+end;
+
+procedure TWsClientTests.Close_ServerStopsReading_ReturnsWithinCloseTimeout;
+begin
+  const Server = TWsStalledServer.Create;
+  Server.SendPings := True;
+  const Client = TWsStallScenario.CreateClient(Server, WaitMs);
+  try
+    TThread.Sleep(StallMs);
+
+    const IsClosedInTime = TWsStallScenario.CompletesWithin(
+      procedure
+      begin
+        Client.Close;
+      end,
+      CloseWithinMs,
+      Server);
+
+    Assert.IsTrue(IsClosedInTime, StillClosing);
+    Assert.AreEqual<TWsState>(TWsState.Closed, Client.State);
+  finally
+    Client.Free;
+    Server.Free;
+  end;
+end;
+
+procedure TWsClientTests.Close_SendWaitsForServer_EndsSendWithinCloseTimeout;
+begin
+  const Server = TWsStalledServer.Create;
+  const Client = TWsStallScenario.CreateClient(Server, WaitMs);
+  var IsSendEnded := False;
+  const Sender = TThread.CreateAnonymousThread(
+    procedure
+    begin
+      try
+        TWsStallScenario.SendUntilRefused(Client);
+      except
+        on E: EWebSocketError do
+          IsSendEnded := True;
+      end;
+    end);
+  Sender.FreeOnTerminate := False;
+  Sender.Start;
+  try
+    TThread.Sleep(StallMs);
+
+    const IsClosedInTime = TWsStallScenario.CompletesWithin(
+      procedure
+      begin
+        Client.Close;
+      end,
+      CloseWithinMs,
+      Server);
+    Sender.WaitFor;
+
+    Assert.IsTrue(IsClosedInTime, StillClosing);
+    Assert.IsTrue(IsSendEnded, SendNotEnded);
+  finally
+    Sender.Free;
     Client.Free;
     Server.Free;
   end;

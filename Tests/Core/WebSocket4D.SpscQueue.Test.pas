@@ -4,13 +4,15 @@ interface
 
 uses
   DUnitX.TestFramework,
-  WebSocket4D.SpscQueue;
+  WebSocket4D.SpscQueue,
+  WebSocket4D.SpscQueue.Types;
 
 type
   [TestFixture]
   TWsSpscQueueTests = class
   private const
     Capacity     = 64;
+    MaxBytes     = 64 * 1024;
     MessageCount = 1000000;
     WaitMs       = 5000;
 
@@ -18,6 +20,8 @@ type
     FQueue: TWsSpscQueue;
 
     procedure ProduceSequence;
+    function PublishMessage(const Len: Integer): PWsSlot;
+    procedure ReleaseMessage;
 
   public
     [Setup]
@@ -28,6 +32,24 @@ type
 
     [Test]
     procedure TryAcquire_WhenFull_ReturnsFalse;
+
+    [Test]
+    procedure TryAcquire_QueuedBytesAtMaxBytes_ReturnsFalseUntilRelease;
+
+    [Test]
+    procedure TryAcquire_EmptyQueue_TakesMessageAboveMaxBytes;
+
+    [Test]
+    procedure TryAcquire_ByteCountPastFourGigabytes_KeepsApplyingMaxBytes;
+
+    [Test]
+    procedure Release_BufferWithinSlotShare_KeepsBuffer;
+
+    [Test]
+    procedure Release_BufferAboveSlotShare_FreesBuffer;
+
+    [Test]
+    procedure Clear_UnreleasedBufferAboveSlotShare_FreesBuffer;
 
     [Test]
     procedure TryPeek_Empty_ReturnsFalse;
@@ -44,15 +66,19 @@ implementation
 uses
   System.SysUtils,
   System.Classes,
-  WebSocket4D.Types,
-  WebSocket4D.SpscQueue.Types;
+  WebSocket4D.Types;
 
 const
-  ShortWaitMs = 20;
+  ShortWaitMs   = 20;
+  SlotShare     = TWsSpscQueueTests.MaxBytes div TWsSpscQueueTests.Capacity;
+  HalfMaxBytes  = TWsSpscQueueTests.MaxBytes div 2;
+  AboveMaxBytes = TWsSpscQueueTests.MaxBytes + 1;
+  HugeLen       = MaxInt;
+  HugeCount     = 3;
 
 procedure TWsSpscQueueTests.Setup;
 begin
-  FQueue := TWsSpscQueue.Create(Capacity);
+  FQueue := TWsSpscQueue.Create(Capacity, MaxBytes);
 end;
 
 procedure TWsSpscQueueTests.TearDown;
@@ -90,6 +116,100 @@ begin
   const IsAcquired = FQueue.TryAcquire(Extra);
 
   Assert.IsFalse(IsAcquired);
+end;
+
+function TWsSpscQueueTests.PublishMessage(const Len: Integer): PWsSlot;
+begin
+  const IsAcquired = FQueue.TryAcquire(Result);
+  Assert.IsTrue(IsAcquired);
+  Result.EnsureCapacity(Len);
+  Result.Len := Len;
+  FQueue.Publish;
+end;
+
+procedure TWsSpscQueueTests.ReleaseMessage;
+begin
+  var Msg: TWsMessage;
+  const HasMessage = FQueue.TryPeek(Msg);
+  Assert.IsTrue(HasMessage);
+  FQueue.Release;
+end;
+
+procedure TWsSpscQueueTests.TryAcquire_QueuedBytesAtMaxBytes_ReturnsFalseUntilRelease;
+begin
+  PublishMessage(HalfMaxBytes);
+  PublishMessage(HalfMaxBytes);
+
+  var Slot: PWsSlot;
+  const IsAcquiredAtLimit = FQueue.TryAcquire(Slot);
+  ReleaseMessage;
+  const IsAcquiredAfterRelease = FQueue.TryAcquire(Slot);
+
+  Assert.IsFalse(IsAcquiredAtLimit);
+  Assert.IsTrue(IsAcquiredAfterRelease);
+end;
+
+procedure TWsSpscQueueTests.TryAcquire_EmptyQueue_TakesMessageAboveMaxBytes;
+begin
+  PublishMessage(AboveMaxBytes);
+
+  var Slot: PWsSlot;
+  const IsAcquiredBehindIt = FQueue.TryAcquire(Slot);
+  ReleaseMessage;
+  const IsAcquiredWhenEmpty = FQueue.TryAcquire(Slot);
+
+  Assert.IsFalse(IsAcquiredBehindIt);
+  Assert.IsTrue(IsAcquiredWhenEmpty);
+end;
+
+procedure TWsSpscQueueTests.TryAcquire_ByteCountPastFourGigabytes_KeepsApplyingMaxBytes;
+begin
+  // The byte counters are native-sized and wrap on Win32; only their difference counts.
+  for var Index := 1 to HugeCount do
+  begin
+    var Huge: PWsSlot;
+    const IsAcquired = FQueue.TryAcquire(Huge);
+    Assert.IsTrue(IsAcquired);
+    Huge.Len := HugeLen;
+    FQueue.Publish;
+    ReleaseMessage;
+  end;
+  PublishMessage(HalfMaxBytes);
+
+  var Slot: PWsSlot;
+  const IsAcquiredBelowLimit = FQueue.TryAcquire(Slot);
+  PublishMessage(HalfMaxBytes);
+  const IsAcquiredAtLimit = FQueue.TryAcquire(Slot);
+
+  Assert.IsTrue(IsAcquiredBelowLimit);
+  Assert.IsFalse(IsAcquiredAtLimit);
+end;
+
+procedure TWsSpscQueueTests.Release_BufferWithinSlotShare_KeepsBuffer;
+begin
+  const Slot = PublishMessage(SlotShare);
+
+  ReleaseMessage;
+
+  Assert.AreEqual(SlotShare, Integer(Length(Slot.Buffer)));
+end;
+
+procedure TWsSpscQueueTests.Release_BufferAboveSlotShare_FreesBuffer;
+begin
+  const Slot = PublishMessage(SlotShare + 1);
+
+  ReleaseMessage;
+
+  Assert.AreEqual(0, Integer(Length(Slot.Buffer)));
+end;
+
+procedure TWsSpscQueueTests.Clear_UnreleasedBufferAboveSlotShare_FreesBuffer;
+begin
+  const Slot = PublishMessage(SlotShare + 1);
+
+  FQueue.Clear;
+
+  Assert.AreEqual(0, Integer(Length(Slot.Buffer)));
 end;
 
 procedure TWsSpscQueueTests.TryPeek_Empty_ReturnsFalse;

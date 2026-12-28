@@ -28,6 +28,7 @@ Tests/
                  DUnitX fixtures, one <Unit>.Test.pas per unit, mirroring Source/
                  (WebSocket4D.Client.TlsServer.Test.pas, which needs Indy's TLS server,
                  is listed for Windows only, and
+                 WebSocket4D.Client.TlsServer.Linux.Test.pas and
                  WebSocket4D.Client.TlsDisconnect.Linux.Test.pas for Linux only);
                  WebSocket4D.Tests.dpr is the console runner
   Autobahn/      Autobahn|Testsuite conformance client and its configuration
@@ -98,9 +99,9 @@ Do not commit binaries: DLLs, executables and build output are ignored on purpos
 The test project, DiscordHello, EchoBench and AutobahnClient also build for Linux64. Building
 needs the Linux platform of RAD Studio and a Linux 64-bit SDK, which the SDK Manager creates from
 a machine or WSL distribution that runs PAServer. On Linux the tests use the TaurusTLS backend,
-so TaurusTLS's `Source` folder must be on the Linux64 library path. Five tests are left out there:
-the Indy loader tests and the two client tests that need Indy's TLS server, all of which are
-Windows only.
+so TaurusTLS's `Source` folder must be on the Linux64 library path. Seven tests are left out there:
+the Indy loader tests and the four client tests that need Indy's TLS server, all of which are
+Windows only. Five tests whose server serves TLS through TaurusTLS run on Linux only.
 
 To build the tests, run this from a RAD Studio command prompt in the repository root:
 

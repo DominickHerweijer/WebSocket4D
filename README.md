@@ -323,6 +323,7 @@ Set these properties before you call `Connect`:
 | `Headers` | empty | Extra request headers, one per line as `Name: value` or `Name=value` (what `Headers.Values['Name'] := 'value'` writes). The name must be a valid HTTP field name and the value may not contain control characters other than a tab. Headers the client sends itself (`Host`, `Upgrade`, `Connection` and the `Sec-WebSocket-*` headers) cannot be added; use `Protocols` for the subprotocol |
 | `Protocols` | empty | Subprotocols to offer, comma-separated in order of preference, for example `v2.chat, chat`. Each name must be a non-empty HTTP token and appear once; spaces or tabs around the commas are allowed. `Protocol` holds the one the server selected |
 | `QueueCapacity` | 4096 | Slots in the queue, rounded up to a power of two |
+| `MaxQueueBytes` | 256 MB | Payload bytes the queue holds before the reader waits for your code to release messages. One message always fits, whatever its size |
 | `ReceiveBufferSize` | 256 KB | Bytes per socket read |
 | `MaxMessageSize` | 64 MB | Larger messages close the connection with 1009 |
 | `ValidateUtf8` | `True` | Strict UTF-8 check of text messages, with an ASCII fast path |
@@ -333,13 +334,20 @@ Set these properties before you call `Connect`:
 | `TlsOptions.VerifyPeer` | `True` | Verify the certificate and host name |
 | `ConnectTimeout` | 10 s | Limit for the TCP connect and for each read during the TLS handshake |
 | `HandshakeTimeout` | 15 s | Limit for the whole opening handshake: TCP connect, TLS handshake and the server's upgrade response together. A server that sends its answer slowly cannot stretch it. The host name lookup is not cut off: a slow DNS server can make `Connect` take longer, up to the operating system's resolver timeout |
-| `CloseTimeout` | 3 s | How long `Close` waits for the server's Close frame |
+| `SendTimeout` | 30 s | Limit for a send the server does not take. Without TLS it applies to each 64 KB of a frame, with TLS to a stretch in which nothing is written, so a large message on a slow connection may take longer in total. When it passes, the send raises `EWebSocketTransportError` and the connection ends |
+| `CloseTimeout` | 3 s | How long `Close` and `Free` wait for their Close frame to go out, and how long `Close` then waits for the server's Close frame. A send that is stuck at that moment is cut off with the connection |
 
-`QueueCapacity` decides how much memory the client holds on to. When the queue is full, the
-reader waits for a free slot, which slows the server down through TCP flow control; no message is
-dropped. Each slot keeps its buffer, up to 4 MB, for the next message, so memory use is roughly
-`QueueCapacity` times your typical message size. For messages of a megabyte or more, use 256 slots
-or fewer.
+`QueueCapacity` and `MaxQueueBytes` decide how much memory the client holds on to. When every
+slot is taken, or the messages that wait in the queue add up to `MaxQueueBytes`, the reader waits
+for your code to release one, which slows the server down through TCP flow control; no message is
+dropped. A message larger than `MaxQueueBytes` still arrives, once the queue is empty.
+
+Each slot keeps its buffer for the next message, up to `MaxQueueBytes` divided by the number of
+slots and never more than 4 MB; a larger buffer is freed when you release its message. With the
+defaults that is 64 KB per slot. If your messages are larger and you want to receive them without
+an allocation each, use fewer slots or raise `MaxQueueBytes`: 256 slots keep 1 MB each. Buffers
+grow by doubling, so in the worst case the queue holds about three times `MaxQueueBytes` plus
+twice `MaxMessageSize`.
 
 The client reports through these events: `OnOpen`, `OnMessage`, `OnReaderMessage`, `OnPong`,
 `OnClose(Code, Reason, WasClean)` and `OnError`. `OnReaderMessage` and `OnPong` run on the reader
@@ -355,11 +363,11 @@ class:
 
 | Class | When | Retry? |
 |---|---|---|
-| `EWebSocketTransportError` | DNS failure, refused or timed-out connection, failed TLS handshake (including a rejected certificate), socket errors. Indy's original exception is in `InnerException` | Yes |
+| `EWebSocketTransportError` | DNS failure, refused or timed-out connection, failed TLS handshake (including a rejected certificate), socket errors, a send the server did not take within `SendTimeout`. Indy's original exception is in `InnerException` | Yes |
 | `EWebSocketHandshakeError` | The handshake did not complete within `HandshakeTimeout`, the connection closed during it, or the server did not accept the upgrade (a status other than 101, or an invalid upgrade response) | Depends on the status |
 | `EWebSocketTlsLibraryError` | The TLS backend's OpenSSL libraries are missing, too old or incomplete | No |
 | `EWebSocketCompressionLibraryError` | libzstd (`libzstd.dll`, `libzstd.so.1`) is missing, too old or incomplete | No |
-| `EWebSocketError` | A nil TLS factory or platform passed to the constructor, no URL or an invalid URL, a size option or `HandshakeTimeout` that is not greater than zero, a `MaxZstdWindowLog` outside the range zstd supports, `TransportCompression` disagreeing with the URL, a header line without a valid name, with a control character in the value, or with a header the client sends itself, a `Protocols` list with an empty, invalid or repeated name, a TLS session whose `Attach` installs no `TIdSSLIOHandlerSocketBase`, `DispatchMode` `Thread` without `OnMessage`, `Connect` called while already connected, or `OnMessage` or `OnReaderMessage` assigned while connected | No |
+| `EWebSocketError` | A nil TLS factory or platform passed to the constructor, no URL or an invalid URL, a size option, `HandshakeTimeout` or `SendTimeout` that is not greater than zero, a `MaxZstdWindowLog` outside the range zstd supports, `TransportCompression` disagreeing with the URL, a header line without a valid name, with a control character in the value, or with a header the client sends itself, a `Protocols` list with an empty, invalid or repeated name, a TLS session whose `Attach` installs no `TIdSSLIOHandlerSocketBase`, `DispatchMode` `Thread` without `OnMessage`, `Connect` called while already connected, or `OnMessage` or `OnReaderMessage` assigned while connected | No |
 
 The two library errors descend from `EWebSocketLibraryError` rather than from
 `EWebSocketTransportError` on purpose: retrying cannot bring back a missing library. Once the
