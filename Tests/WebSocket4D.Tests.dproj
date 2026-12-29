@@ -133,6 +133,7 @@
         <DCCReference Include="Client\WebSocket4D.Client.TrickleServer.pas"/>
         <DCCReference Include="Client\WebSocket4D.Client.StalledServer.pas"/>
         <DCCReference Include="Client\WebSocket4D.Client.StallScenario.pas"/>
+        <DCCReference Include="Client\WebSocket4D.Client.CloseRecorder.pas"/>
         <DCCReference Include="Client\WebSocket4D.Client.Test.pas"/>
         <DCCReference Include="Client\WebSocket4D.Client.TlsServer.Test.pas"/>
         <DCCReference Include="Socket\WebSocket4D.Socket.Linux.SigPipeCounter.pas"/>

@@ -101,6 +101,8 @@ type
 
     FIsCloseSent: Boolean;
     FIsCloseReceived: Boolean;
+    FIsCloseOverdue: Boolean;
+    FCloseWatchdog: TWsWatchdog;
     FCloseCode: Word;
     FCloseReason: string;
     FWasClean: Boolean;
@@ -115,7 +117,8 @@ type
     procedure GuardNotConnected;
     procedure SendGoingAway;
     procedure SendCloseWithinTimeout(const Code: Word; const Reason: string);
-    function CreateCloseWatchdog: TWsWatchdog;
+    procedure StartCloseDeadline;
+    procedure EndOverdueClose;
     procedure ResetCloseState;
     procedure OpenConnection(const Url: TWsUrl);
     function TryOpenWithin(const Url: TWsUrl; const Deadline: TWsDeadline; const Watchdog: TWsWatchdog): Boolean;
@@ -186,8 +189,9 @@ type
     /// Deadline for the whole opening handshake: TCP connect, TLS handshake and the upgrade
     /// response together. Connect raises EWebSocketHandshakeError when it passes.
     property HandshakeTimeout: Integer read FHandshakeTimeout write FHandshakeTimeout;
-    /// How long Close and Destroy wait for their Close frame to go out, and how long Close
-    /// then waits for the server's Close frame.
+    /// Deadline for the closing handshake, from the first Close frame this client sends or
+    /// receives: when it passes, the connection ends and OnClose runs, whatever the server
+    /// still sends. Applies when greater than zero.
     property CloseTimeout: Integer read FCloseTimeout write FCloseTimeout;
     /// Limit for a send the server does not take: the send raises EWebSocketTransportError
     /// and the connection ends.
@@ -331,27 +335,39 @@ end;
 procedure TWebSocketClient.SendCloseWithinTimeout(const Code: Word; const Reason: string);
 begin
   // A send that the server does not take keeps the send lock, and the Close frame waits behind
-  // it. The watchdog ends the connection instead, which fails both sends.
-  const Watchdog = CreateCloseWatchdog;
+  // it. The close deadline ends the connection instead, which fails both sends.
+  StartCloseDeadline;
   try
-    try
-      SendCloseFrame(Code, Reason);
-    except
-      on E: EWebSocketError do
-        ReportError(E);
-    end;
-  finally
+    SendCloseFrame(Code, Reason);
+  except
+    on E: EWebSocketError do
+      ReportError(E);
+  end;
+end;
+
+procedure TWebSocketClient.StartCloseDeadline;
+begin
+  const HasDeadline = (FCloseTimeout > 0);
+  const IsStarted = Assigned(FCloseWatchdog);
+  const NeedsWatchdog = (HasDeadline and not IsStarted);
+  if not NeedsWatchdog then
+    Exit;
+
+  // Thread ownership: Close on an application thread and a Close frame on the reader thread may
+  // both get here. The first watchdog stays until ReleaseConnection; the other one is freed.
+  const Watchdog = TWsWatchdog.Create(FCloseTimeout, EndOverdueClose);
+  const Existing = TInterlocked.CompareExchange<TWsWatchdog>(FCloseWatchdog, Watchdog, nil);
+  const IsStartedElsewhere = Assigned(Existing);
+  if IsStartedElsewhere then
+  begin
     Watchdog.Free;
   end;
 end;
 
-function TWebSocketClient.CreateCloseWatchdog: TWsWatchdog;
+procedure TWebSocketClient.EndOverdueClose;
 begin
-  const HasDeadline = (FCloseTimeout > 0);
-  if not HasDeadline then
-    Exit(nil);
-
-  Result := TWsWatchdog.Create(FCloseTimeout, FTransport.Shutdown);
+  FIsCloseOverdue := True;
+  FTransport.Shutdown;
 end;
 
 procedure TWebSocketClient.GuardOptions;
@@ -494,6 +510,7 @@ begin
   FState           := TWsState.Connecting;
   FIsCloseSent     := False;
   FIsCloseReceived := False;
+  FIsCloseOverdue  := False;
   FWasClean        := False;
   FCloseCode       := TWsCloseCode.Abnormal;
   FCloseReason     := '';
@@ -703,6 +720,11 @@ begin
   begin
     FQueue.WakeConsumer;
     const Count = FTransport.Read(Buffer, Capacity, ReadTimeoutMs);
+    const IsTimedOut = (Count < 0);
+    if IsTimedOut then
+    begin
+      FIsCloseOverdue := True;
+    end;
     const IsEnded = (Count <= 0);
     if IsEnded then
       Break;
@@ -761,6 +783,7 @@ begin
   begin
     FState := TWsState.Closing;
   end;
+  StartCloseDeadline;
 
   // RFC 6455 5.5.1: answer with a Close frame, echoing the status code.
   if not FIsCloseSent then
@@ -784,6 +807,12 @@ end;
 
 procedure TWebSocketClient.FinishReader;
 begin
+  const HasMissedServerClose = (FIsCloseOverdue and not FIsCloseReceived and FCloseReason.IsEmpty);
+  if HasMissedServerClose then
+  begin
+    FCloseReason := ConnectionLostMessage;
+  end;
+
   FState := TWsState.Closed;
   FTransport.Shutdown;
   FReader.Cancel;
@@ -852,7 +881,7 @@ begin
   const IsReaderFinished = (WaitResult = TWaitResult.wrSignaled);
   if not IsReaderFinished then
   begin
-    FCloseReason := ConnectionLostMessage;
+    FIsCloseOverdue := True;
   end;
   Disconnect;
 end;
@@ -1042,6 +1071,7 @@ procedure TWebSocketClient.ReleaseConnection;
 begin
   FreeAndNil(FReaderThread);
   FreeAndNil(FDispatchThread);
+  FreeAndNil(FCloseWatchdog);
   FreeAndNil(FTransport);
 end;
 

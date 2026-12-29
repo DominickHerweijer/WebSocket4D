@@ -252,9 +252,13 @@ the network, so a pending read never blocks a write.
 A write that the server does not take ends with `SendTimeout`: the transport shuts the connection
 down and the send raises. Without TLS the socket enforces the limit (`IWsSocket.SetSendTimeout`)
 for each send of at most 64 KB; with TLS the socket is non-blocking and the transport keeps the
-deadline itself. `Close` and the destructor send their Close frame under a watchdog that
-shuts the transport down after `CloseTimeout`, so they do not wait behind a send that holds the
-lock.
+deadline itself.
+
+The first Close frame the client sends or receives starts a watchdog that shuts the transport
+down after `CloseTimeout`. It stays armed until the connection is released, so it bounds the
+whole closing handshake: a Close frame that waits behind a send that holds the lock, and a server
+that keeps the connection open or keeps sending after the Close frames. The shutdown wakes the
+reader, which then finishes as it does for any closed connection.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"actorBkg": "#002151", "actorTextColor": "#ffffff", "actorBorder": "#65BA13", "actorLineColor": "#708096", "signalColor": "#65BA13", "signalTextColor": "#708096", "noteBkgColor": "#E3EBF5", "noteTextColor": "#0F1C2E", "noteBorderColor": "#1A4A86"}}}%%
