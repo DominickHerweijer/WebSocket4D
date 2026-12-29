@@ -3,6 +3,7 @@ unit WebSocket4D.Client.StalledServer;
 interface
 
 uses
+  System.SysUtils,
   System.SyncObjs,
   IdIOHandler,
   WebSocket4D.Client.TestServer;
@@ -10,10 +11,12 @@ uses
 type
   /// Answers the opening handshake and then never reads again. With SendPings it keeps sending
   /// Ping frames, so the client's reader thread has Pong frames to write; without, it stays silent.
+  /// FirstFrames goes out once, before that.
   TWsStalledServer = class(TWsTestServer)
   private
     FStopped: TEvent;
     FSendPings: Boolean;
+    FFirstFrames: TBytes;
 
   protected
     procedure ServeFrames(const IO: TIdIOHandler); override;
@@ -25,6 +28,7 @@ type
     procedure Stop; override;
 
     property SendPings: Boolean read FSendPings write FSendPings;
+    property FirstFrames: TBytes read FFirstFrames write FFirstFrames;
   end;
 
 implementation
@@ -66,6 +70,13 @@ end;
 
 procedure TWsStalledServer.ServeFrames(const IO: TIdIOHandler);
 begin
+  const HasFirstFrames = (Length(FFirstFrames) > 0);
+  if HasFirstFrames then
+  begin
+    const Frames = RawToBytes(FFirstFrames[0], Length(FFirstFrames));
+    IO.Write(Frames);
+  end;
+
   var Ping: TIdBytes;
   SetLength(Ping, PingFrameLen);
   Ping[0] := PingHeader;

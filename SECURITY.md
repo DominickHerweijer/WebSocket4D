@@ -45,6 +45,9 @@ WebSocket4D treats everything it receives from the server as untrusted:
   name lookup is the exception: it is bounded only by the operating system's resolver timeout.
 - A send that the server does not take ends with `SendTimeout`, and `Close` and `Free` do not
   wait behind such a send for longer than `CloseTimeout`.
+- The closing handshake must finish within `CloseTimeout`, counted from the first Close frame the
+  client sends or receives. After that the client ends the connection and reports `OnClose`, so a
+  server that keeps the connection open, or keeps sending, cannot hold it in the closing state.
 - Text messages are validated as UTF-8 when `ValidateUtf8` is on (the default); close reasons
   are always validated.
 - Mask keys come from the operating system's random source.

@@ -335,7 +335,7 @@ Set these properties before you call `Connect`:
 | `ConnectTimeout` | 10 s | Limit for the TCP connect and for each read during the TLS handshake |
 | `HandshakeTimeout` | 15 s | Limit for the whole opening handshake: TCP connect, TLS handshake and the server's upgrade response together. A server that sends its answer slowly cannot stretch it. The host name lookup is not cut off: a slow DNS server can make `Connect` take longer, up to the operating system's resolver timeout |
 | `SendTimeout` | 30 s | Limit for a send the server does not take. Without TLS it applies to each 64 KB of a frame, with TLS to a stretch in which nothing is written, so a large message on a slow connection may take longer in total. When it passes, the send raises `EWebSocketTransportError` and the connection ends |
-| `CloseTimeout` | 3 s | How long `Close` and `Free` wait for their Close frame to go out, and how long `Close` then waits for the server's Close frame. A send that is stuck at that moment is cut off with the connection |
+| `CloseTimeout` | 3 s | Deadline for the closing handshake, counted from the first Close frame the client sends or receives. When it passes, the client ends the connection and `OnClose` follows, whatever the server still sends; if the server's Close frame is missing by then, `OnClose` reports `WasClean = False` and the reason `Connection lost`. A send that is stuck at that moment is cut off with the connection. The deadline applies when the value is greater than zero |
 
 `QueueCapacity` and `MaxQueueBytes` decide how much memory the client holds on to. When every
 slot is taken, or the messages that wait in the queue add up to `MaxQueueBytes`, the reader waits

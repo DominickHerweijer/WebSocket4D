@@ -110,6 +110,15 @@ type
 
     [Test]
     procedure Close_SendWaitsForServer_EndsSendWithinCloseTimeout;
+
+    [Test]
+    procedure Close_ServerAnswersWithinCloseTimeout_ReportsEchoedCodeAndReason;
+
+    [Test]
+    procedure Close_InOnMessageWithoutServerAnswer_EndsAfterCloseTimeout;
+
+    [Test]
+    procedure OnClose_ServerKeepsSendingAfterItsCloseFrame_RunsAfterCloseTimeout;
   end;
 
 implementation
@@ -128,7 +137,8 @@ uses
   WebSocket4D.Client.TestServer,
   WebSocket4D.Client.TrickleServer,
   WebSocket4D.Client.StalledServer,
-  WebSocket4D.Client.StallScenario;
+  WebSocket4D.Client.StallScenario,
+  WebSocket4D.Client.CloseRecorder;
 
 const
   GuardMessage   = 'Create must refuse a nil TLS factory';
@@ -167,6 +177,11 @@ const
   CloseWithinMs  = 2 * TWsStallScenario.ShortTimeoutMs + SlackMs;
   StillClosing   = 'The client must not wait behind a send the server does not take for longer than CloseTimeout';
   SendNotEnded   = 'Close must end a send that waits for the server';
+  CustomCode     = 4000;
+  CloseReason    = 'done';
+  LostReason     = 'Connection lost';
+  EndsWithinMs   = TWsStallScenario.ShortTimeoutMs + SlackMs;
+  StillOpen      = 'The connection must end when CloseTimeout passes after the first Close frame';
 
 { TWsClientTests }
 
@@ -727,6 +742,84 @@ begin
   finally
     Sender.Free;
     Client.Free;
+    Server.Free;
+  end;
+end;
+
+procedure TWsClientTests.Close_ServerAnswersWithinCloseTimeout_ReportsEchoedCodeAndReason;
+begin
+  const Server = TWsTestServer.Create;
+  const Recorder = TWsCloseRecorder.Create;
+  const Client = TWsDefaults.CreateClient;
+  try
+    Recorder.Attach(Client);
+    Client.Connect(Server.Url);
+
+    Client.Close(CustomCode, CloseReason);
+    const IsClosed = Recorder.WaitForClose(WaitMs);
+
+    Assert.IsTrue(IsClosed);
+    Assert.AreEqual<Word>(CustomCode, Recorder.Code);
+    Assert.AreEqual(CloseReason, Recorder.Reason);
+    Assert.IsTrue(Recorder.WasClean);
+  finally
+    Client.Free;
+    Recorder.Free;
+    Server.Free;
+  end;
+end;
+
+procedure TWsClientTests.Close_InOnMessageWithoutServerAnswer_EndsAfterCloseTimeout;
+begin
+  const TextFrame: TBytes = [$81, $02, $68, $69];
+  const Server = TWsStalledServer.Create;
+  Server.FirstFrames := TextFrame;
+  const Recorder = TWsCloseRecorder.Create;
+  const Client = TWsDefaults.CreateClient;
+  try
+    Recorder.Attach(Client);
+    Client.CloseTimeout := TWsStallScenario.ShortTimeoutMs;
+    Client.DispatchMode := TWsDispatchMode.Thread;
+    Client.OnMessage :=
+      procedure(const Msg: TWsMessage)
+      begin
+        Client.Close;
+      end;
+
+    Client.Connect(Server.Url);
+    const IsClosed = Recorder.WaitForClose(EndsWithinMs);
+
+    Assert.IsTrue(IsClosed, StillOpen);
+    Assert.AreEqual(LostReason, Recorder.Reason);
+    Assert.IsFalse(Recorder.WasClean);
+  finally
+    Client.Free;
+    Recorder.Free;
+    Server.Free;
+  end;
+end;
+
+procedure TWsClientTests.OnClose_ServerKeepsSendingAfterItsCloseFrame_RunsAfterCloseTimeout;
+begin
+  const CloseFrame: TBytes = [$88, $02, $03, $E8];
+  const Server = TWsStalledServer.Create;
+  Server.FirstFrames := CloseFrame;
+  Server.SendPings   := True;
+  const Recorder = TWsCloseRecorder.Create;
+  const Client = TWsDefaults.CreateClient;
+  try
+    Recorder.Attach(Client);
+    Client.CloseTimeout := TWsStallScenario.ShortTimeoutMs;
+
+    Client.Connect(Server.Url);
+    const IsClosed = Recorder.WaitForClose(EndsWithinMs);
+
+    Assert.IsTrue(IsClosed, StillOpen);
+    Assert.AreEqual<Word>(TWsCloseCode.Normal, Recorder.Code);
+    Assert.IsTrue(Recorder.WasClean);
+  finally
+    Client.Free;
+    Recorder.Free;
     Server.Free;
   end;
 end;

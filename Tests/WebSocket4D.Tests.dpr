@@ -95,6 +95,7 @@ uses
   WebSocket4D.Client.TrickleServer in 'Client\WebSocket4D.Client.TrickleServer.pas',
   WebSocket4D.Client.StalledServer in 'Client\WebSocket4D.Client.StalledServer.pas',
   WebSocket4D.Client.StallScenario in 'Client\WebSocket4D.Client.StallScenario.pas',
+  WebSocket4D.Client.CloseRecorder in 'Client\WebSocket4D.Client.CloseRecorder.pas',
   WebSocket4D.Client.Test in 'Client\WebSocket4D.Client.Test.pas';
 
 begin
