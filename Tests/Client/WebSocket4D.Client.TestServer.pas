@@ -6,12 +6,13 @@ uses
   IdContext,
   IdIOHandler,
   IdTCPServer,
+  IdSSL,
   IdSSLOpenSSL;
 
 type
   /// Answers the opening handshake and echoes frames. CreateSecure serves it over TLS with the
-  /// given certificate and key files. A descendant overrides ServeFrames to do something else
-  /// than echo once the connection is open.
+  /// given certificate and key files, or with a TLS handler the server then owns. A descendant
+  /// overrides ServeFrames to do something else than echo once the connection is open.
   TWsTestServer = class
   private
     FServer: TIdTCPServer;
@@ -31,7 +32,8 @@ type
 
   public
     constructor Create;
-    constructor CreateSecure(const CertFile: string; const KeyFile: string);
+    constructor CreateSecure(const CertFile: string; const KeyFile: string); overload;
+    constructor CreateSecure(const TlsHandler: TIdServerIOHandlerSSLBase); overload;
     destructor Destroy; override;
 
     function Url: string;
@@ -44,7 +46,6 @@ implementation
 uses
   System.SysUtils,
   IdGlobal,
-  IdSSL,
   WebSocket4D.Types,
   WebSocket4D.Client.Handshake;
 
@@ -98,6 +99,17 @@ begin
   FScheme := SecureScheme;
   FServer := TIdTCPServer.Create(nil);
   FServer.IOHandler := NewTlsHandler(CertFile, KeyFile);
+  FServer.OnConnect := StartTls;
+  Listen;
+end;
+
+constructor TWsTestServer.CreateSecure(const TlsHandler: TIdServerIOHandlerSSLBase);
+begin
+  inherited Create;
+  FScheme := SecureScheme;
+  FServer := TIdTCPServer.Create(nil);
+  FServer.InsertComponent(TlsHandler);
+  FServer.IOHandler := TlsHandler;
   FServer.OnConnect := StartTls;
   Listen;
 end;

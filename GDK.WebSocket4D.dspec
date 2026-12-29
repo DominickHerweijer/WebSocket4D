@@ -36,9 +36,12 @@ templates:
         version: bundled
     source:
       - src: ./Source/Core/*.pas
+      - src: ./Source/Socket/*.pas
+      - src: ./Source/Platform/*.pas
       - src: ./Source/Tls/*.pas
       - src: ./Source/Tls/Indy/*.pas
       - src: ./Source/Client/*.pas
+      - src: ./Source/WebSocket4D.Defaults.pas
       - src: ./packages/WebSocket4D.dpk
       - src: ./packages/WebSocket4D.dproj
       - src: ./packages/WebSocket4D.res
