@@ -381,7 +381,7 @@ connection through connecting, receiving and sending.
 ## Conformance
 
 The client is tested against [Autobahn|Testsuite](https://github.com/crossbario/autobahn-testsuite),
-the standard WebSocket conformance suite. As of version 2.0.0 (Win64 Release), the client runs
+the standard WebSocket conformance suite. As of version 2.0.1 (Win64 Release), the client runs
 all 517 cases, including performance (9.x) and permessage-deflate (12.x,
 13.x), and none fail: 507 are OK, 3 informational and 7 non-strict. Invalid UTF-8 fails the connection
 on the fragment that contains it (6.4.x). On 15 December 2026, the Linux64 Release build, on
